@@ -4,6 +4,32 @@ import { visualQuery } from '../src/lib/sql-visual-query.ts';
 import { blockSQL, type BlockState } from '../src/lib/sql-blocks.ts';
 import { decimalText } from '../src/lib/sql-decimal.ts';
 import { explainCalculation, type Calculation } from '../src/lib/sql-explanation.ts';
+import { projectedInputs, columnRoles } from '../src/lib/sql-projection.ts';
+test('input columns follow SELECT aliases; hidden window dependencies stay out', () => {
+  const plan = visualQuery('SELECT s.session_id AS session, s.capacity AS seats, SUM(s.capacity) OVER (PARTITION BY event_id ORDER BY session_ts_utc) AS total FROM event_sessions s ORDER BY session_id')!;
+  const result = projectedInputs(plan,['session','seats','total'],[{source:3,full:{session_id:3,event_id:1,capacity:80,session_ts_utc:'2025-03-11',base_price_eur:85},projected:{p0:'3',p1:'80'}}]);
+  assert.deepEqual(result.columns.map(c=>c.name),['session','seats']);
+  assert.deepEqual(result.columns[1].roles,['value']);
+  assert.equal(result.rows[0].seats,'80');
+  assert.ok(!Object.hasOwn(result.rows[0],'base_price_eur'));
+  assert.deepEqual(plan.roles.partition,['event_id']);
+  assert.deepEqual(plan.roles.order,['session_ts_utc']);
+});
+test('selected expressions are evaluated as selected, not replaced by their raw inputs', () => {
+  const plan = visualQuery('SELECT capacity * 2 AS doubled, \'capacity\' AS label, SUM(capacity) OVER () AS total FROM event_sessions')!;
+  const result=projectedInputs(plan,['doubled','label','total'],[{source:1,full:{capacity:80},projected:{p0:'160',p1:'capacity'}}]);
+  assert.equal(result.rows[0].doubled,'160');
+  assert.deepEqual(result.columns[0].roles,['value dependency']);
+  assert.deepEqual(result.columns[1].roles,[]);
+});
+test('star deliberately selects all fields and window-only SELECT shows no input fields', () => {
+  const star=visualQuery('SELECT *, SUM(amount) OVER (ORDER BY id) AS total FROM sales')!;
+  assert.deepEqual(projectedInputs(star,['id','amount','total'],[{source:1,full:{id:1,amount:100},projected:{}}]).columns.map(c=>c.name),['id','amount']);
+  const only=visualQuery('SELECT COUNT(*) OVER () AS total FROM sales')!;
+  assert.deepEqual(projectedInputs(only,['total'],[{source:1,full:{id:1,amount:100},projected:{}}]).columns,[]);
+  assert.deepEqual(columnRoles(star,['id']),['order']);
+  assert.throws(()=>projectedInputs(star,['id','amount','total_1'],[{source:1,full:{id:1,amount:100},projected:{}}]),/ambiguous/);
+});
 const calculation: Calculation = { fn:'SUM',argument:'amount',countStar:false,offset:1,current:3,members:[{id:1,value:'100'},{id:2,value:null},{id:3,value:'25'}],peers:1,result:'125',reference:false };
 test('explains exact SUM and AVG terms, skipping NULL inputs', () => {
   assert.match(explainCalculation(calculation),/100 \+ 25 = 125/);

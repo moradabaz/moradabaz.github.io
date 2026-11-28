@@ -13,7 +13,18 @@ function tokens(sql: string): Token[] {
   }
   return result;
 }
-export type VisualQuery = { sql: string; matrixSql: string; checkSql: string; fn: string; resultColumn: string; offset: number; ordered: boolean; aggregate: boolean; argument: string | null; countStar: boolean };
+export type Projection = { key: string; expression: string; refs: string[]; wildcard: boolean; window: boolean };
+// Only actual identifier tokens can be dependencies, never text inside strings,
+// function names, qualification prefixes, aliases or CAST type names.
+function references(items: Token[]): string[] {
+  const keywords = new Set('CASE WHEN THEN ELSE END NULL TRUE FALSE AND OR NOT AS ASC DESC NULLS FIRST LAST PARTITION BY ORDER INTERVAL DATE TIMESTAMP CURRENT ROW UNBOUNDED PRECEDING FOLLOWING'.split(' '));
+  return [...new Set(items.filter((item, i) => {
+    if (!/^(?:[a-zA-Z_][\w$]*|"(?:""|[^"])+")$/.test(item.text)) return false;
+    if (items[i + 1]?.text === '.' || items[i + 1]?.text === '(' || items[i - 1]?.text.toUpperCase() === 'AS') return false;
+    return item.text.startsWith('"') || !keywords.has(item.text.toUpperCase());
+  }).map(item => item.text.replace(/^"|"$/g, '').replaceAll('""','"')))];
+}
+export type VisualQuery = { sql: string; matrixSql: string; checkSql: string; fn: string; resultColumn: string; offset: number; ordered: boolean; aggregate: boolean; argument: string | null; countStar: boolean; projections: Projection[]; roles: {value: string[]; partition: string[]; order: string[]} };
 export function visualQuery(source: string): VisualQuery | null {
   const sql = source.trim().replace(/;+\s*$/, '');
   const ts = tokens(sql), upper = (i: number) => ts[i]?.text.toUpperCase();
@@ -60,12 +71,35 @@ export function visualQuery(source: string): VisualQuery | null {
   const rawArgument = sql.slice(ts[open].end, ts[over - 1].start).trim();
   const countStar = fn === 'COUNT' && rawArgument === '*';
   const argument = aggregate ? (countStar ? null : rawArgument) : ['LAG','LEAD'].includes(fn) ? rawArgument.split(',')[0].trim() : null;
+  const projections: Projection[] = [];
+  let start = 1;
+  for (let i = 1; i <= from; i++) {
+    if (i !== from && !(ts[i].text === ',' && ts[i].depth === 0)) continue;
+    const part = ts.slice(start, i); start = i + 1;
+    const window = part.some(t => t.start === ts[over].start);
+    const as = part.findIndex(t => t.depth === 0 && t.text.toUpperCase() === 'AS');
+    let expressionTokens = as >= 0 ? part.slice(0, as) : part;
+    // SQL also permits implicit aliases: column alias, expression(...) alias.
+    if (!window && as < 0 && part.length > 1 && identifier(part.at(-1)!.text) && !['END','NULL','TRUE','FALSE'].includes(part.at(-1)!.text.toUpperCase()) && part.at(-2)!.text !== '.' && (identifier(part.at(-2)!.text) || part.at(-2)!.text === ')' || /^\d+$/.test(part.at(-2)!.text))) expressionTokens = part.slice(0, -1);
+    const expression = sql.slice(expressionTokens[0].start, expressionTokens.at(-1)!.end);
+    const wildcard = expressionTokens.length === 1 && expression === '*' || expressionTokens.length === 3 && expressionTokens[1].text === '.' && expressionTokens[2].text === '*';
+    projections.push({key:`p${projections.length}`, expression, refs: window ? [] : references(expressionTokens), wildcard, window});
+  }
+  const valueTokens = argument ? tokens(argument) : [];
+  const partTokens = bodyTokens.filter(t => t.start < (orderStart?.start ?? frameStart?.start ?? ts[close].start));
+  const orderTokens = orderStart ? bodyTokens.filter(t => t.start > orderStart.start && t.start < (frameStart?.start ?? ts[close].start)) : [];
+  const roles = {value: references(valueTokens), partition: references(partTokens), order: references(orderTokens)};
+  // Cast each projected scalar to text inside DuckDB, preserving exact decimal
+  // values. The key is positional so aliases and computed SELECT expressions
+  // map to the actual result schema rather than guessed source-column names.
+  const selectedFields = projections.filter(p => !p.window && !p.wildcard).map(p => `${p.key} := CAST((${p.expression}) AS VARCHAR)`);
+  const selected = selectedFields.length ? `to_json(struct_pack(${selectedFields.join(', ')}))` : "'{}'";
   const call = sql.slice(ts[open - 1].start, ts[over - 1].end);
-  const metadata = `, list(__lab_id) OVER (${members}) AS __lab_members, list(struct_pack(id := __lab_id, data := to_json(${alias}))) OVER (${ordering} ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS __lab_partition, __lab_id AS __lab_current, list(__lab_id) OVER (${partition}) AS __lab_square, list(__lab_id) OVER (${ordering}) AS __lab_stair, ${aggregate ? `${call} OVER (${partition})` : 'NULL'} AS __lab_square_value, ${aggregate ? `${call} OVER (${ordering})` : 'NULL'} AS __lab_stair_value, ${argument ?? 'NULL'} AS __lab_argument, list(__lab_id) OVER (${orderStart ? `${ordering} RANGE BETWEEN CURRENT ROW AND CURRENT ROW` : partition}) AS __lab_peers `;
+  const metadata = `, list(__lab_id) OVER (${members}) AS __lab_members, list(struct_pack(id := __lab_id, data := to_json(${alias}), projected := ${selected})) OVER (${ordering} ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS __lab_partition, __lab_id AS __lab_current, list(__lab_id) OVER (${partition}) AS __lab_square, list(__lab_id) OVER (${ordering}) AS __lab_stair, ${aggregate ? `${call} OVER (${partition})` : 'NULL'} AS __lab_square_value, ${aggregate ? `${call} OVER (${ordering})` : 'NULL'} AS __lab_stair_value, ${argument ?? 'NULL'} AS __lab_argument, list(__lab_id) OVER (${orderStart ? `${ordering} RANGE BETWEEN CURRENT ROW AND CURRENT ROW` : partition}) AS __lab_peers `;
   const prefix = sql.slice(0, ts[from].start) + metadata + 'FROM (SELECT *, row_number() OVER () AS __lab_id FROM ' + table + ') AS ' + alias;
   const instrumented = prefix + sql.slice(ts[tableEnd - 1].end);
   const end = ts.find(t => t.start > ts[from].start && t.depth === 0 && ['ORDER','LIMIT'].includes(t.text.toUpperCase()))?.start ?? sql.length;
   const checkSql = `SELECT max(__lab_size) AS max_size FROM (SELECT count(*) OVER (${partition}) AS __lab_size ${sql.slice(ts[from].start, end)})`;
   const matrixSql = prefix + sql.slice(ts[tableEnd - 1].end, end);
-  return { sql: instrumented, matrixSql, checkSql, fn, resultColumn: ts[close + 2].text.replace(/^"|"$/g, '').replaceAll('""', '"'), offset, ordered: !!orderStart, aggregate, argument, countStar };
+  return { sql: instrumented, matrixSql, checkSql, fn, resultColumn: ts[close + 2].text.replace(/^"|"$/g, '').replaceAll('""', '"'), offset, ordered: !!orderStart, aggregate, argument, countStar, projections, roles };
 }

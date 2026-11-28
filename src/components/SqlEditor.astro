@@ -56,15 +56,21 @@ const relationships = `flowchart LR
     <p id="editor-step" aria-live="polite"></p>
     <p class="note">Select any result row or matrix row. Row-label buttons also work with the keyboard. Selecting a comparison matrix explains that reference frame; the actual SQL result stays unchanged. Manual selection pauses playback.</p>
     <div class="calculation" aria-live="polite" aria-atomic="true"><h4>Selected row calculation</h4><p id="row-calculation"></p></div>
+    <p id="column-context" class="note"></p>
+    <p class="note">Input columns below follow SELECT, including aliases and selected expressions. The window result is shown in the output table. “Source row” is a visual identifier linking tables and matrices, not an additional SQL column. Dependency badges mean a selected expression uses a window column; the expression itself may differ from the window argument.</p>
     <div id="editor-input" class="scroll"></div>
+    <details id="full-row-details"><summary>Ver fila completa</summary><p class="note">All original columns of the selected source row. Unmarked columns are context, not value, partition or order inputs to this window.</p><div id="editor-full-row" class="scroll"></div></details>
     <h3>Square, staircase and selected window</h3>
+    <div class="actions matrix-options" role="group" aria-label="Tipo de ventana">
+      <button id="matrix-square" type="button" class="btn btn-secondary" aria-pressed="false">Partición completa</button>
+      <button id="matrix-stair" type="button" class="btn btn-secondary" aria-pressed="false">Acumulado con ORDER BY</button>
+      <button id="matrix-actual" type="button" class="btn btn-secondary" aria-pressed="true">Ventana real</button>
+    </div>
     <p id="matrix-context"></p>
     <div class="window-matrices">
-      <figure><figcaption>Whole partition · no window ORDER BY</figcaption><p id="square-result"></p><div class="scroll"><div id="query-square" class="window-grid"></div></div></figure>
-      <figure><figcaption>Cumulative RANGE · window ORDER BY</figcaption><p id="stair-result"></p><div class="scroll"><div id="query-stair" class="window-grid"></div></div></figure>
-      <figure><figcaption>Selected function and frame · actual query</figcaption><p id="actual-result"></p><div class="scroll"><div id="query-frame" class="window-grid"></div></div></figure>
+      <figure><figcaption id="matrix-title">Selected function and frame · actual query</figcaption><p id="matrix-result"></p><div class="scroll"><div id="query-matrix" class="window-grid"></div></div></figure>
     </div>
-    <p class="note">Rows and columns use the same source-row numbers as the tables. The full input partition remains visible even when only 10 output rows are displayed. Cells show frame membership: NULL rows can belong to a frame even though SUM, AVG and COUNT(column) ignore their values. The first two grids compare aggregate frames; ranking and LAG/LEAD use the third grid for their actual context. Without a selected window ORDER BY, the first two frames are identical.</p>
+    <p class="note">Rows and columns use the same source-row numbers as the tables. The full input partition remains visible even when only 10 output rows are displayed. Cells show frame membership: NULL rows can belong to a frame even though SUM, AVG and COUNT(column) ignore their values. The first two options compare aggregate frames; choose Ventana real for the actual function and frame. Without a window ORDER BY, the first two options show identical membership.</p>
   </section>
   <p id="visual-status" role="status"></p>
   <p class="note">Visual scope: one standalone SUM, AVG, COUNT, ROW_NUMBER, RANK, LAG or LEAD window, with AS alias, on one table (optional WHERE, ORDER BY and LIMIT). Joins, CTEs, multiple windows and other SQL still execute, with results only. Visual partitions are limited to 60 rows. LAG/LEAD offsets must be non-negative integer literals. Ranking highlights show ranking context, not an aggregate frame.</p>
@@ -74,6 +80,7 @@ const relationships = `flowchart LR
   import { visualQuery } from '../lib/sql-visual-query';
   import { windowDescriptions } from '../lib/sql-blocks';
   import { explainCalculation } from '../lib/sql-explanation';
+  import { columnRoles, projectedInputs, type ColumnInfo } from '../lib/sql-projection';
   const $ = (id: string) => document.getElementById(id)!;
   const editor = $('sql-editor') as HTMLTextAreaElement;
   const run = $('editor-run') as HTMLButtonElement;
@@ -83,10 +90,13 @@ const relationships = `flowchart LR
   let timer: ReturnType<typeof setInterval> | undefined;
   let data: Record<string, any>[] = [];
   let plan: ReturnType<typeof visualQuery>;
+  let outputColumns: string[] = [];
+  let projectedColumnInfo: ColumnInfo[] = [];
   const limitInput = $('output-limit') as HTMLInputElement;
   let matrixKey = '', matrixRequest = 0;
   const matrixCache = new Map<string, Promise<Record<string, any>[]>>();
   let matrixRows: Record<string, any>[] = [];
+  let renderedMatrixView = '';
   type SelectionView = 'actual' | 'square' | 'stair';
   let selectionView: SelectionView = 'actual';
   let inspected: Record<string, any> | undefined;
@@ -133,16 +143,29 @@ const relationships = `flowchart LR
     if (typeof value === 'object') return JSON.stringify(value, (_, item) => typeof item === 'bigint' ? String(item) : item);
     return String(value);
   }
-  function table(target: HTMLElement, columns: string[], records: Record<string, any>[], classify?: (row: Record<string, any>) => string) {
+  function table(target: HTMLElement, columns: string[], records: Record<string, any>[], classify?: (row: Record<string, any>) => string, info: ColumnInfo[] = []) {
     const el = document.createElement('table');
     const head = el.createTHead().insertRow();
-    columns.forEach(name => { const th = document.createElement('th'); th.scope = 'col'; th.textContent = ['__source','__lab_source'].includes(name) ? 'Source row' : name; head.append(th); });
+    columns.forEach(name => {
+      const th = document.createElement('th'); th.scope = 'col'; th.dataset.column = name; th.textContent = ['__source','__lab_source'].includes(name) ? 'Source row' : name;
+      const metadata = info.find(item => item.name === name);
+      if (metadata) {
+        th.title = metadata.expression;
+        for (const role of metadata.roles) {
+          const badge = document.createElement('span'); badge.className = 'column-role'; badge.dataset.role = role.split(' ')[0]; badge.textContent = role; th.append(badge);
+        }
+      }
+      head.append(th);
+    });
     const body = el.createTBody();
     records.forEach(row => {
       const tr = body.insertRow(); tr.className = classify?.(row) ?? '';
       if (target.id === 'editor-results' && row.__lab_source !== undefined) tr.dataset.resultSource = String(row.__lab_source);
       columns.forEach(name => {
         const cell = tr.insertCell();
+        cell.dataset.column = name;
+        const roles = info.find(item => item.name === name)?.roles ?? [];
+        if (roles.length) { cell.dataset.roles = roles.join(','); cell.classList.add('window-column'); }
         if (target.id === 'editor-results' && name === '__lab_source') {
           const button = document.createElement('button'); button.type = 'button'; button.className = 'source-select';
           button.textContent = display(row[name]); button.setAttribute('aria-label',`Select source row #${row[name]} in query results`);
@@ -164,7 +187,24 @@ const relationships = `flowchart LR
     const role = ['LAG','LEAD'].includes(plan.fn) ? `reads the row ${plan.offset} position(s) ${plan.fn === 'LAG' ? 'before' : 'after'} it` : ['RANK','ROW_NUMBER'].includes(plan.fn) ? 'uses the highlighted ranking context' : 'aggregates the highlighted frame';
     $('editor-step').textContent = `${inspected ? `Source #${current} (outside displayed output)` : `Output ${index + 1}/${data.length}, source #${current}`}: ${plan.fn} ${role}. Actual query result: ${display(row[plan.resultColumn])}. ${selectionView === 'actual' ? 'Actual query' : selectionView === 'square' ? 'Whole-partition reference' : 'Cumulative RANGE reference'}: ${members.size} highlighted input row(s).`;
     const columns = ['__source', ...Object.keys(partition[0] ?? {}).filter(key => key !== '__source')];
-    table($('editor-input'), columns, partition, item => `${members.has(item.__source) ? 'included' : ''} ${item.__source === current ? 'active' : ''}`);
+    const inputs = Array.from(row.__lab_partition as Iterable<any>).map(item => {
+      const full = JSON.parse(item.data); delete full.__lab_id;
+      return {source:Number(item.id),full,projected:JSON.parse(item.projected)};
+    });
+    const projected = projectedInputs(plan, outputColumns, inputs);
+    projectedColumnInfo = projected.columns;
+    const classify = (item: Record<string, any>) => `${members.has(item.__source) ? 'included' : ''} ${item.__source === current ? 'active' : ''}`;
+    table($('editor-input'), ['__source', ...projected.columns.map(c => c.name)], projected.rows, classify, projected.columns);
+    const full = partition.find(item => item.__source === current)!;
+    table($('editor-full-row'), columns, [full], classify, columns.filter(c => c !== '__source').map(name => ({name,expression:name,roles:columnRoles(plan!,[name])})));
+    const describe = (role: 'value' | 'partition' | 'order') => {
+      const names = plan!.roles[role].filter(ref => columns.some(c => c.toLowerCase() === ref.toLowerCase()));
+      return names.length ? names.map(name => {
+        const selected = projected.columns.some(c => c.refs?.some(ref => ref.toLowerCase() === name.toLowerCase()));
+        return `${name}${selected ? '' : ' (not selected; see Ver fila completa)'}`;
+      }).join(', ') : 'none';
+    };
+    $('column-context').textContent = `Value expression: ${plan.countStar ? 'COUNT(*) counts rows, not a value column' : plan.argument ?? `not used by ${plan.fn}`}. Value columns: ${describe('value')}. Partition: ${describe('partition')}. Window order: ${describe('order')}. ${!projected.columns.length ? 'No input columns are projected by this SELECT.' : ''}`;
     const resultRows = $('editor-results').querySelectorAll('tbody tr');
     resultRows.forEach(tr => {
       const active = Number((tr as HTMLElement).dataset.resultSource) === current;
@@ -182,9 +222,8 @@ const relationships = `flowchart LR
     const key = ids.join(',');
     if (key !== matrixKey) {
       const request = ++matrixRequest, query = version;
-      matrixKey = key; matrixRows = [];
-      for (const id of ['query-square','query-stair','query-frame']) $(id).replaceChildren();
-      for (const id of ['square-result','stair-result','actual-result']) $(id).textContent = '';
+      matrixKey = key; matrixRows = []; renderedMatrixView = '';
+      $('query-matrix').replaceChildren(); $('matrix-result').textContent = '';
       $('matrix-context').textContent = 'Loading the full input partition…';
       const activePlan = plan;
       if (!matrixCache.has(key)) matrixCache.set(key, (async () => {
@@ -201,24 +240,6 @@ const relationships = `flowchart LR
           if (!match || display(match[activePlan.resultColumn]) !== display(output[activePlan.resultColumn]) || display(Array.from(match.__lab_members ?? [], Number)) !== display(Array.from(output.__lab_members ?? [], Number))) throw new Error('Matrix and result disagree. Add unique ordering columns.');
         }
         matrixRows = full;
-        for (const [id, membership] of [['query-square','__lab_square'],['query-stair','__lab_stair'],['query-frame','__lab_members']]) {
-          const grid = $(id); grid.style.gridTemplateColumns = `4rem repeat(${ids.length}, minmax(26px, 1fr))`; grid.style.minWidth = `${64 + ids.length * 26}px`;
-          grid.setAttribute('role','group'); grid.setAttribute('aria-label', `${ids.length} by ${ids.length} input membership matrix. Select an output row using its label.`);
-          grid.append(document.createElement('span'));
-          ids.forEach(source => { const label = document.createElement('span'); label.textContent = `#${source}`; grid.append(label); });
-          ids.forEach(source => {
-            const label = document.createElement('button'); label.type = 'button'; label.className = 'source-select'; label.textContent = `#${source}`; label.dataset.matrixOutput = String(source);
-            label.setAttribute('aria-label',`Select source row #${source} in ${id === 'query-square' ? 'whole-partition reference' : id === 'query-stair' ? 'cumulative RANGE reference' : 'actual query'}`); grid.append(label);
-            const info = full.find(item => Number(item.__lab_current) === source)!;
-            const members = new Set(Array.from(info[membership] ?? [], Number));
-            ids.forEach(input => {
-              const cell = document.createElement('span'); cell.className = `window-cell${members.has(input) ? ' member' : ''}`;
-              cell.dataset.matrixOutput = String(source); cell.dataset.matrixInput = String(input);
-              cell.title = `Output #${source}, input #${input}: ${members.has(input) ? 'included' : 'excluded'}`;
-              grid.append(cell);
-            });
-          });
-        }
       } catch (error) {
         if (query !== version || request !== matrixRequest) return;
         matrixKey = ''; matrixCache.delete(key);
@@ -228,22 +249,46 @@ const relationships = `flowchart LR
     }
     const selected = matrixRows.find(row => Number(row.__lab_current) === Number(selectedRow()?.__lab_current));
     if (!selected || !plan) return;
+    if (renderedMatrixView !== selectionView) {
+          const grid = $('query-matrix'); grid.replaceChildren();
+          const membership = selectionView === 'square' ? '__lab_square' : selectionView === 'stair' ? '__lab_stair' : '__lab_members';
+          grid.style.gridTemplateColumns = `4rem repeat(${ids.length}, minmax(26px, 1fr))`; grid.style.minWidth = `${64 + ids.length * 26}px`;
+          grid.setAttribute('role','group'); grid.setAttribute('aria-label', `${ids.length} by ${ids.length} input membership matrix. Select an output row using its label.`);
+          grid.append(document.createElement('span'));
+          ids.forEach(source => { const label = document.createElement('span'); label.textContent = `#${source}`; grid.append(label); });
+          ids.forEach(source => {
+            const label = document.createElement('button'); label.type = 'button'; label.className = 'source-select'; label.textContent = `#${source}`; label.dataset.matrixOutput = String(source);
+            label.setAttribute('aria-label',`Select source row #${source} in ${selectionView === 'square' ? 'whole-partition reference' : selectionView === 'stair' ? 'cumulative RANGE reference' : 'actual query'}`); grid.append(label);
+            const info = matrixRows.find(item => Number(item.__lab_current) === source)!;
+            const members = new Set(Array.from(info[membership] ?? [], Number));
+            ids.forEach(input => {
+              const cell = document.createElement('span'); cell.className = `window-cell${members.has(input) ? ' member' : ''}`;
+              cell.dataset.matrixOutput = String(source); cell.dataset.matrixInput = String(input);
+              cell.title = `Output #${source}, input #${input}: ${members.has(input) ? 'included' : 'excluded'}`;
+              grid.append(cell);
+            });
+          });
+          renderedMatrixView = selectionView;
+    }
     current = Number(selectedRow().__lab_current);
     $('matrix-context').textContent = `Full partition: ${ids.length} input rows. Following source row #${current}; blue cells belong to that frame. ${plan.ordered ? 'The staircase follows the selected window order, including ties.' : 'Choose a window ORDER BY in the blocks to reveal a staircase.'}`;
-    $('square-result').textContent = plan.aggregate ? `${plan.fn} = ${display(selected.__lab_square_value)}` : 'Aggregate frame comparison only';
-    $('stair-result').textContent = plan.aggregate ? `${plan.fn} = ${display(selected.__lab_stair_value)}` : 'Aggregate frame comparison only';
-    $('actual-result').textContent = `${plan.fn} = ${display(selected[plan.resultColumn])} · ${inspected ? 'inspected outside the output limit' : 'same result as the output table'}`;
+    $('matrix-title').textContent = selectionView === 'square' ? 'Whole partition · no window ORDER BY' : selectionView === 'stair' ? 'Cumulative RANGE · window ORDER BY' : 'Selected function and frame · actual query';
+    $('matrix-result').textContent = selectionView === 'actual' ? `${plan.fn} = ${display(selected[plan.resultColumn])} · ${inspected ? 'inspected outside the output limit' : 'same result as the output table'}` : plan.aggregate ? `${plan.fn} = ${display(selectionView === 'square' ? selected.__lab_square_value : selected.__lab_stair_value)} · reference frame, not the SQL output` : 'Aggregate frame comparison only; choose Ventana real for the function result';
+    for (const view of ['actual','square','stair']) $(`matrix-${view}`).setAttribute('aria-pressed',String(selectionView === view));
     document.querySelectorAll<HTMLElement>('[data-matrix-output]').forEach(cell => {
       const active = Number(cell.dataset.matrixOutput) === current;
       cell.classList.toggle('scanning', active);
-      if (cell instanceof HTMLButtonElement) cell.setAttribute('aria-pressed',String(active && (cell.closest('#query-square') ? selectionView === 'square' : cell.closest('#query-stair') ? selectionView === 'stair' : selectionView === 'actual')));
+      if (cell instanceof HTMLButtonElement) cell.setAttribute('aria-pressed',String(active));
     });
     explainSelection();
   }
   function invalidate() {
     version++; stop(); data = []; plan = null;
     inspected = undefined; selectionView = 'actual'; $('row-calculation').textContent = '';
-    for (const id of ['query-square','query-stair','query-frame']) $(id).replaceChildren();
+    outputColumns = []; projectedColumnInfo = [];
+    $('editor-input').replaceChildren(); $('editor-full-row').replaceChildren(); $('column-context').textContent = '';
+    ($('full-row-details') as HTMLDetailsElement).open = false;
+    $('query-matrix').replaceChildren(); renderedMatrixView = '';
     matrixRequest++; matrixKey = ''; matrixRows = []; matrixCache.clear();
     $('editor-visual').hidden = true;
     $('editor-results').replaceChildren();
@@ -279,7 +324,9 @@ const relationships = `flowchart LR
         if (!data.length) { $('visual-status').textContent = 'No rows to animate.'; return; }
         if (data.some(row => row.__lab_partition.length > 60)) throw new Error('A partition exceeds 60 rows. Narrow the input with WHERE (LIMIT only limits output).');
         index = 0; $('editor-visual').hidden = false;
-        table($('editor-results'), ['__lab_source', ...actual.columns], actual.rows.map((row, i) => ({...row,__lab_source:Number(data[i].__lab_current)})));
+        outputColumns = actual.columns;
+        draw();
+        table($('editor-results'), ['__lab_source', ...actual.columns], actual.rows.map((row, i) => ({...row,__lab_source:Number(data[i].__lab_current)})), undefined, [...projectedColumnInfo,{name:plan.resultColumn,expression:'Window result',roles:['result']}]);
         $('visual-status').textContent = 'Input membership is computed by DuckDB using the same window clauses. Filled rows contribute; the outlined row is the current input. Source numbers identify input rows, not window positions.';
         draw();
       } catch (error) {
@@ -302,10 +349,13 @@ const relationships = `flowchart LR
     const row = (event.target as HTMLElement).closest<HTMLElement>('[data-result-source]');
     if (row) selectRow(Number(row.dataset.resultSource), 'actual');
   });
-  for (const [id, view] of [['query-square','square'],['query-stair','stair'],['query-frame','actual']] as const) {
-    $(id).addEventListener('click', event => {
+    $('query-matrix').addEventListener('click', event => {
       const cell = (event.target as HTMLElement).closest<HTMLElement>('[data-matrix-output]');
-      if (cell) selectRow(Number(cell.dataset.matrixOutput), view);
+      if (cell) selectRow(Number(cell.dataset.matrixOutput), selectionView);
+    });
+  for (const view of ['actual','square','stair'] as const) {
+    $(`matrix-${view}`).addEventListener('click', () => {
+      if (selectedRow()) selectRow(Number(selectedRow().__lab_current), view);
     });
   }
   limitInput.addEventListener('change', () => {
@@ -398,6 +448,12 @@ const relationships = `flowchart LR
   .calculation { padding: 1rem; margin: 1rem 0; border-left: 3px solid var(--accent-blue); background: var(--bg-subtle); border-radius: 8px; overflow-wrap: anywhere; }
   .calculation h4 { margin-bottom: .5rem; }
   .calculation p { margin-bottom: 0; }
+  .matrix-options button[aria-pressed="true"] { background: #e0f2fe; border-color: var(--accent-blue); }
+  .scroll :global(.column-role) { display: inline-block; margin-left: .4rem; padding: .1rem .35rem; border: 1px solid var(--accent-blue); border-radius: 5px; color: #075985; font-size: .75rem; font-weight: 500; }
+  .scroll :global(.column-role[data-role="value"]) { border-color: #059669; color: #047857; }
+  .scroll :global(.column-role[data-role="partition"]) { border-color: #7c3aed; color: #6d28d9; }
+  .scroll :global(.column-role[data-role="result"]) { border-color: #d97706; color: #92400e; }
+  .scroll :global(.window-column) { font-weight: 600; }
   #schema-list :global(p) { overflow-wrap: anywhere; font-size: .9rem; }
   button:disabled { opacity: .5; }
   @media(prefers-reduced-motion: reduce) { .scroll :global(tr), .window-grid :global(.window-cell) { transition: none; } }
