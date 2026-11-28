@@ -1,18 +1,55 @@
+---
+import TicketBlocks from './TicketBlocks.astro';
+import MermaidDiagram from './MermaidDiagram.astro';
+const relationships = `flowchart LR
+  cities["cities · location and timezone"] -->|city| partners
+  cities -->|city| events
+  partners -->|partner_id| partner_tier_history
+  partners -->|partner_id| events
+  events -->|event_id| event_sessions
+  customers -->|customer_id| orders["orders · order versions"]
+  orders -->|order_id, deduplicate first| order_items
+  orders -->|order_id, deduplicate first| refunds
+  event_sessions -->|session_id| order_items
+  campaigns -->|campaign_id, optional| orders
+  campaigns -->|campaign_id| marketing_spend_daily
+  campaigns -->|campaign_id| crm_sends
+  customers -->|customer_id| crm_sends
+  customers -->|customer_id, optional login| web_events
+  fx_rates["fx_rates · daily currency rates"] -.->|currency plus as-of order date| orders
+`;
+---
 <section class="editor" aria-labelledby="editor-title">
-  <h2 id="editor-title">SQL editor · Fever practice</h2>
-  <p>Query the synthetic Fever tables directly. Choose an example or write a SELECT / WITH query. Results show at most 200 rows.</p>
+  <h2 id="editor-title">SQL lab · Event ticketing</h2>
+  <p>Explore a synthetic application for buying tickets to events. Customers place orders for event sessions; order items contain ticket quantities and prices. Refunds, campaigns, browsing events and exchange rates complete the picture.</p>
+  <details><summary>How the models relate</summary>
+    <p>Events belong to partners and have scheduled sessions. Each order can contain several ticket lines and refunds. Campaigns have daily spending and email sends; browsing events can be anonymous or linked to a customer.</p>
+    <MermaidDiagram code={relationships} />
+    <p class="note">Arrows show logical join paths from the dataset generator, not enforced foreign keys. orders contains multiple versions per order_id: deduplicate before joining. Aggregate ticket lines and refunds separately to avoid multiplying amounts. Partner tiers require an effective-date join; exchange rates require currency and an as-of date lookup. The practice data deliberately includes orphan records, duplicate customers and missing weekend rates.</p>
+  </details>
   <details><summary>Tables and columns</summary><p id="schema-status">Loading dataset…</p><div id="schema-list"></div></details>
+  <div class="actions"><button id="write-mode" type="button" class="btn btn-secondary" aria-pressed="true">Write SQL</button><button id="build-mode" type="button" class="btn btn-secondary" aria-pressed="false">Build with ticketing blocks</button></div>
+  <div id="ticket-controls" hidden><TicketBlocks /></div>
+  <div id="write-controls">
   <label for="sql-example">Window example</label>
   <select id="sql-example" aria-label="Window example">
-    {['SUM','AVG','COUNT','ROW_NUMBER','RANK','LAG','LEAD'].map(fn => <option>{fn}</option>)}
+    <option value="SUM">SUM · running or moving totals</option>
+    <option value="AVG">AVG · moving averages</option>
+    <option value="COUNT">COUNT · count rows or non-null values</option>
+    <option value="ROW_NUMBER">ROW_NUMBER · consecutive row positions</option>
+    <option value="RANK">RANK · rank with ties and gaps</option>
+    <option value="LAG">LAG · read a preceding row</option>
+    <option value="LEAD">LEAD · read a following row</option>
   </select>
+  <p id="example-help"></p>
   <label for="sql-editor">SQL query</label>
   <textarea id="sql-editor" rows="10" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
   <div class="actions"><button type="button" id="editor-run" class="btn btn-primary">Run query</button><button type="button" id="editor-blocks" class="btn btn-secondary">Copy current blocks into editor</button></div>
+  </div>
   <p id="editor-status" role="status"></p>
   <div id="editor-results" class="scroll"></div>
   <section id="editor-visual" hidden>
-    <h3>Editor animation</h3>
+    <h3>Query animation</h3>
     <div class="actions"><button type="button" id="editor-prev" class="btn btn-secondary">← Previous</button><button type="button" id="editor-play" class="btn btn-primary">Play</button><button type="button" id="editor-next" class="btn btn-secondary">Next →</button></div>
     <p id="editor-step" aria-live="polite"></p>
     <div id="editor-input" class="scroll"></div>
@@ -23,10 +60,12 @@
 
 <script>
   import { visualQuery } from '../lib/sql-visual-query';
+  import { windowDescriptions } from '../lib/sql-blocks';
   const $ = (id: string) => document.getElementById(id)!;
   const editor = $('sql-editor') as HTMLTextAreaElement;
   const run = $('editor-run') as HTMLButtonElement;
   const examples = $('sql-example') as HTMLSelectElement;
+  let builderMode = false, builderSQL = '', builderError = '', editorDraft = '';
   let version = 0, index = 0;
   let timer: ReturnType<typeof setInterval> | undefined;
   let data: Record<string, any>[] = [];
@@ -122,7 +161,8 @@
   editor.value = example('SUM');
   editor.addEventListener('input', invalidate);
   editor.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); void execute(); } });
-  examples.addEventListener('change', () => { editor.value = example(examples.value); void execute(); });
+  $('example-help').textContent = windowDescriptions[examples.value];
+  examples.addEventListener('change', () => { $('example-help').textContent = windowDescriptions[examples.value]; editor.value = example(examples.value); void execute(); });
   run.addEventListener('click', () => { void execute(); });
   $('editor-blocks').addEventListener('click', () => { editor.value = $('sql').textContent ?? ''; void execute(); });
   $('editor-prev').addEventListener('click', () => { stop(); index = Math.max(0, index - 1); draw(); });
@@ -135,16 +175,40 @@
   });
   document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
   document.addEventListener('sql-lab:workspace', stop);
+  function mode(building: boolean, copy = false) {
+    stop();
+    if (building && !builderMode) editorDraft = editor.value;
+    builderMode = building;
+    $('ticket-controls').hidden = !building; $('write-controls').hidden = building;
+    $('write-mode').setAttribute('aria-pressed', String(!building)); $('build-mode').setAttribute('aria-pressed', String(building));
+    editor.value = building || copy ? builderSQL : editorDraft || editor.value;
+    if (building && (!builderSQL || builderError)) { invalidate(); $('editor-status').textContent = builderError || 'Loading table columns…'; }
+    else void execute();
+  }
+  $('write-mode').addEventListener('click', () => { if (builderMode) mode(false); });
+  $('build-mode').addEventListener('click', () => { if (!builderMode) mode(true); });
+  $('ticket-to-editor').addEventListener('click', () => { if (builderSQL && !builderError) mode(false, true); });
+  document.addEventListener('sql-lab:blocks-query', event => {
+    const detail = (event as CustomEvent<{sql?: string; error?: string}>).detail;
+    builderSQL = detail.sql ?? ''; builderError = detail.error ?? '';
+    if (builderMode) {
+      if (builderError) { invalidate(); $('editor-status').textContent = builderError; }
+      else { editor.value = builderSQL; void execute(); }
+    }
+  });
+  document.addEventListener('sql-lab:blocks-dirty', () => { if (builderMode) invalidate(); });
   async function schema() {
     try {
       const result = await (await engine()).feverSchema();
-      const grouped = new Map<string, string[]>();
-      result.rows.forEach(row => { const list = grouped.get(row.table_name) ?? []; list.push(`${row.column_name}: ${row.data_type}`); grouped.set(row.table_name, list); });
+      const grouped = new Map<string, {name: string; type: string}[]>();
+      result.rows.forEach(row => { const list = grouped.get(row.table_name) ?? []; list.push({name:row.column_name,type:row.data_type}); grouped.set(row.table_name, list); });
       $('schema-list').replaceChildren(...Array.from(grouped, ([name, columns]) => {
         const details = document.createElement('details'), title = document.createElement('summary'), p = document.createElement('p');
-        title.textContent = name; p.textContent = columns.join(' · '); details.append(title, p); return details;
+        title.textContent = name;
+        columns.forEach((column, i) => { const strong = document.createElement('strong'); strong.textContent = column.name; if (i) p.append(document.createTextNode(' · ')); p.append(strong, document.createTextNode(`: ${column.type.toLowerCase()}`)); });
+        details.append(title, p); return details;
       }));
-      $('schema-status').textContent = `${grouped.size} Fever tables loaded, plus the sales demo. Original database attached read-only.`;
+      $('schema-status').textContent = `${grouped.size} ticketing tables loaded, plus the sales demo. Original database attached read-only.`;
     } catch (error) { $('schema-status').textContent = `Dataset unavailable: ${error instanceof Error ? error.message : String(error)}. Run a query to retry.`; }
   }
   void schema();

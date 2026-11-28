@@ -1,0 +1,156 @@
+<section id="ticket-builder" aria-labelledby="ticket-title">
+  <h3 id="ticket-title">Build a window on ticketing tables</h3>
+  <p>Choose the table and columns, then drag a clause into its slot or click to add it. Each change executes the SQL and updates the animation.</p>
+  <div class="choices">
+    <label>Table<select id="block-table" disabled></select></label>
+    <label>Input dataset<select id="block-sample"><option value="sample">First 40 rows · deterministic sample</option><option value="full">Full table</option></select></label>
+    <label>Function<select id="block-function">{['SUM','AVG','COUNT','ROW_NUMBER','RANK','LAG','LEAD'].map(fn => <option>{fn}</option>)}</select></label>
+    <label>Value column<select id="block-value"></select></label>
+    <label>Partition column<select id="block-partition"></select></label>
+    <label>Order column<select id="block-order"></select></label>
+    <label>Direction<select id="block-direction"><option>ASC</option><option>DESC</option></select></label>
+    <label>Aggregate frame<select id="block-frame"><option value="default">Default · cumulative RANGE when ordered</option><option value="rows">Cumulative ROWS</option><option value="moving" selected>Previous + current ROWS</option><option value="full">Whole partition</option></select></label>
+    <label>LAG / LEAD offset<input id="block-offset" type="number" min="0" max="60" value="1" /></label>
+  </div>
+  <p id="block-function-help"></p>
+  <details><summary>Output columns</summary><div id="block-columns" class="columns"></div></details>
+  <label>Optional WHERE condition<input id="block-filter" type="text" placeholder="event_id = 1" /></label>
+  <div class="palette" aria-label="Ticketing syntax blocks">
+    <button type="button" draggable="true" data-ticket-block="partition">PARTITION BY</button>
+    <button type="button" draggable="true" data-ticket-block="order">ORDER BY</button>
+    <button type="button" draggable="true" data-ticket-block="frame">Frame</button>
+  </div>
+  <div class="slots">
+    {['partition','order','frame'].map(kind => <div class="slot" data-ticket-slot={kind}><code data-ticket-label={kind}></code><button type="button" data-ticket-remove={kind} aria-label={`Remove ${kind} clause`}>×</button></div>)}
+  </div>
+  <p id="block-help" role="status">Loading table columns…</p>
+  <pre><code id="ticket-sql"></code></pre>
+  <p class="note">Samples are separate lab_sample_* views, not the full dataset. Switch to Full table to query every row. Partitions above 60 rows execute with results only; add WHERE to narrow them. Extra sort columns break ties for position-based functions. RANK and RANGE keep peers.</p>
+  <button type="button" class="btn btn-secondary" id="ticket-to-editor">Edit this SQL directly</button>
+</section>
+
+<script>
+  import { blockSQL, numericColumn, windowDescriptions, type Column, type BlockState } from '../lib/sql-blocks';
+  const element = (id: string) => document.getElementById(id)!;
+  const select = (id: string) => element(`block-${id}`) as HTMLSelectElement;
+  let schema = new Map<string, Column[]>(), columns: Column[] = [];
+  let updateTimer: ReturnType<typeof setTimeout> | undefined;
+  const field = (id: string) => element(`block-${id}`) as HTMLInputElement;
+  const option = (value: string, label: string) => new Option(label, value);
+  function choices(target: HTMLSelectElement, items: Column[], optional = false) {
+    target.replaceChildren(...(optional ? [option('', 'None')] : []), ...items.map(c => option(c.name, `${c.name} · ${c.type.toLowerCase()}`)));
+  }
+  function update() {
+    clearTimeout(updateTimer);
+    if (!columns.length) return;
+    const fn = select('function').value;
+    select('frame').disabled = ['ROW_NUMBER','RANK','LAG','LEAD'].includes(fn) || !select('order').value;
+    select('direction').disabled = !select('order').value;
+    field('offset').disabled = !['LAG','LEAD'].includes(fn);
+    select('value').disabled = ['ROW_NUMBER','RANK'].includes(fn);
+    element('block-function-help').textContent = windowDescriptions[fn];
+    const state: BlockState = {
+      table: select('table').value, sample: select('sample').value === 'sample', fn, value: select('value').value,
+      columns: Array.from(document.querySelectorAll<HTMLInputElement>('#block-columns input:checked'), el => el.value),
+      partition: select('partition').value, order: select('order').value, direction: select('direction').value,
+      frame: select('frame').value, offset: Number(field('offset').value), filter: field('filter').value,
+    };
+    document.querySelector('[data-ticket-label="partition"]')!.textContent = state.partition ? `PARTITION BY ${state.partition}` : 'No PARTITION BY · one partition';
+    document.querySelector('[data-ticket-label="order"]')!.textContent = state.order ? `ORDER BY ${state.order} ${state.direction}` : 'No ORDER BY · whole partition';
+    document.querySelector('[data-ticket-label="frame"]')!.textContent = select('frame').disabled ? 'Frame not used by this function / order' : select('frame').selectedOptions[0].textContent;
+    try {
+      const sql = blockSQL(state, columns);
+      element('ticket-sql').textContent = sql;
+      const frameHelp = ['RANK','ROW_NUMBER','LAG','LEAD'].includes(fn) ? 'This function uses positions or peers rather than the aggregate frame selector.'
+        : !state.order || state.frame === 'full' ? 'Every row sees the whole partition, including following rows.'
+        : state.frame === 'moving' ? 'The frame includes the previous and current positions, and resets at each partition boundary.'
+        : state.frame === 'rows' ? 'The frame grows from the first position through the current position.'
+        : 'The default RANGE grows through the current order value and includes every tied row.';
+      element('block-help').textContent = `${state.sample ? '40-row sample' : 'Full table'} of ${state.table}. ${state.partition ? `Each ${state.partition} has its own window.` : 'All input rows share one partition.'} ${state.order ? `Rows are ordered by ${state.order}.` : 'There is no window ordering.'} ${frameHelp} ${windowDescriptions[fn]}`;
+      document.dispatchEvent(new CustomEvent('sql-lab:blocks-query', {detail:{sql}}));
+    } catch (error) {
+      element('ticket-sql').textContent = '';
+      const message = error instanceof Error ? error.message : String(error);
+      element('block-help').textContent = message;
+      document.dispatchEvent(new CustomEvent('sql-lab:blocks-query', {detail:{error:message}}));
+    }
+  }
+  function valueChoices() {
+    const old = select('value').value, fn = select('function').value;
+    const eligible = ['SUM','AVG'].includes(fn) ? columns.filter(numericColumn) : columns;
+    choices(select('value'), eligible);
+    if (fn === 'COUNT') select('value').prepend(option('*', '* · all rows'));
+    if (Array.from(select('value').options).some(o => o.value === old)) select('value').value = old;
+    if (fn === 'COUNT') select('value').value = '*';
+  }
+  function tableChanged() {
+    columns = schema.get(select('table').value) ?? [];
+    const hasNumbers = columns.some(numericColumn);
+    for (const option of Array.from(select('function').options)) option.disabled = ['SUM','AVG'].includes(option.value) && !hasNumbers;
+    if (!hasNumbers && ['SUM','AVG'].includes(select('function').value)) select('function').value = 'COUNT';
+    choices(select('partition'), columns, true); choices(select('order'), columns, true);
+    select('partition').value = columns.find(c => c.name === 'event_id')?.name ?? columns.find(c => /city|country|status|channel|partner_type/.test(c.name))?.name ?? '';
+    select('order').value = columns.find(c => /_ts_utc$/.test(c.name))?.name ?? columns[0]?.name ?? '';
+    valueChoices();
+    if (columns.some(c => c.name === 'capacity') && Array.from(select('value').options).some(o => o.value === 'capacity')) select('value').value = 'capacity';
+    field('filter').value = '';
+    element('block-columns').replaceChildren(...columns.map((c, i) => {
+      const label = document.createElement('label'), input = document.createElement('input'); input.type = 'checkbox'; input.value = c.name; input.checked = i < 4;
+      label.append(input, document.createTextNode(c.name)); input.addEventListener('change', update); return label;
+    }));
+    update();
+  }
+  select('table').addEventListener('change', tableChanged);
+  select('function').addEventListener('change', () => { valueChoices(); update(); });
+  for (const name of ['sample','value','partition','order','direction','frame']) select(name).addEventListener('change', update);
+  field('offset').addEventListener('input', update);
+  field('filter').addEventListener('input', () => {
+    document.dispatchEvent(new CustomEvent('sql-lab:blocks-dirty'));
+    clearTimeout(updateTimer); updateTimer = setTimeout(update, 350);
+  });
+  function add(kind: string) {
+    if (kind === 'partition' && !select('partition').value) select('partition').value = columns[0]?.name ?? '';
+    if (kind === 'order' && !select('order').value) select('order').value = columns[0]?.name ?? '';
+    if (kind === 'frame') { if (!select('order').value) select('order').value = columns[0]?.name ?? ''; select('frame').value = 'moving'; }
+    update();
+  }
+  document.querySelectorAll<HTMLButtonElement>('[data-ticket-block]').forEach(button => {
+    button.addEventListener('click', () => add(button.dataset.ticketBlock!));
+    button.addEventListener('dragstart', e => e.dataTransfer?.setData('text/plain', button.dataset.ticketBlock!));
+  });
+  document.querySelectorAll<HTMLElement>('[data-ticket-slot]').forEach(slot => {
+    slot.addEventListener('dragover', e => e.preventDefault());
+    slot.addEventListener('drop', e => { e.preventDefault(); const kind = e.dataTransfer?.getData('text/plain'); if (kind === slot.dataset.ticketSlot) add(kind); else element('block-help').textContent = 'Drop the clause into its matching slot.'; });
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-ticket-remove]').forEach(button => button.addEventListener('click', () => {
+    const kind = button.dataset.ticketRemove!;
+    select(kind).value = kind === 'frame' ? 'default' : ''; update();
+  }));
+  async function initialize() {
+    try {
+      const result = await (await import('../lib/sql-duckdb')).feverSchema();
+      result.rows.forEach(row => { const list = schema.get(row.table_name) ?? []; list.push({name:row.column_name,type:row.data_type}); schema.set(row.table_name,list); });
+      select('table').replaceChildren(...Array.from(schema.keys(), name => option(name,name)));
+      select('table').value = 'event_sessions'; select('table').disabled = false; tableChanged();
+    } catch (error) { element('block-help').textContent = `Could not load columns: ${String(error)}. Reload to retry.`; }
+  }
+  void initialize();
+</script>
+
+<style>
+  h3, p, details { margin-bottom: 1rem; }
+  .choices { display: grid; grid-template-columns: repeat(auto-fit,minmax(210px,1fr)); gap: .8rem; }
+  label { display: grid; gap: .35rem; margin-bottom: .75rem; }
+  select, input[type="text"], input[type="number"] { width: 100%; min-width: 0; font: inherit; padding: .65rem; color: var(--text-main); background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 8px; }
+  .columns { display: flex; flex-wrap: wrap; gap: .8rem; }
+  .columns :global(label) { display: flex; gap: .4rem; align-items: center; }
+  .palette { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0; }
+  .palette button, .slot button { padding: .6rem; font: inherit; background: var(--bg-subtle); color: var(--text-main); border: 1px solid var(--border-color); border-radius: 8px; cursor: pointer; }
+  .palette button { cursor: grab; }
+  .slots { display: grid; gap: .6rem; margin-bottom: 1rem; }
+  .slot { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .7rem; border: 2px dashed var(--border-color); border-radius: 8px; }
+  .slot code { overflow-wrap: anywhere; }
+  pre { overflow-x: auto; padding: 1rem; background: var(--bg-subtle); border-radius: 8px; font-size: .85rem; }
+  .note { color: var(--text-muted); font-size: .9rem; }
+  :disabled { opacity: .5; }
+</style>

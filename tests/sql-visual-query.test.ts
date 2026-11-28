@@ -1,6 +1,25 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { visualQuery } from '../src/lib/sql-visual-query.ts';
+import { blockSQL, type BlockState } from '../src/lib/sql-blocks.ts';
+
+const columns = [{name:'session_id',type:'BIGINT'},{name:'event_id',type:'BIGINT'},{name:'capacity',type:'BIGINT'},{name:'name',type:'VARCHAR'}];
+const state: BlockState = {table:'event_sessions',sample:true,fn:'SUM',value:'capacity',columns:['session_id','capacity'],partition:'event_id',order:'capacity',direction:'DESC',frame:'moving',offset:1,filter:''};
+for (const fn of ['SUM','AVG','COUNT','ROW_NUMBER','RANK','LAG','LEAD']) {
+  test(`block-generated ${fn} is executable visual SQL`, () => {
+    const sql = blockSQL({...state,fn,value:fn === 'COUNT' ? '*' : 'capacity'}, columns);
+    assert.ok(visualQuery(sql));
+    assert.match(sql,/FROM "lab_sample_event_sessions"/);
+    if (fn === 'RANK') assert.match(sql,/ORDER BY "capacity" DESC\n/);
+    if (fn === 'LAG') assert.match(sql,/LAG\("capacity", 1\)/);
+  });
+}
+test('builder validates value types, columns and required ordering', () => {
+  assert.throws(()=>blockSQL({...state,value:'name'},columns),/numeric/);
+  assert.throws(()=>blockSQL({...state,value:'missing'},columns),/Unknown column/);
+  assert.throws(()=>blockSQL({...state,fn:'LEAD',order:''},columns),/ORDER BY/);
+  assert.match(blockSQL({...state,sample:false,order:'',partition:''},columns),/OVER \(\)/);
+});
 
 for (const fn of ['SUM', 'AVG', 'COUNT', 'ROW_NUMBER', 'RANK', 'LAG', 'LEAD']) {
   test(`recognizes ${fn} on filtered, aliased Fever tables`, () => {

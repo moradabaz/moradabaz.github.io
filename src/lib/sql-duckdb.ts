@@ -45,6 +45,7 @@ export async function loadFever() {
     for (const row of tables.toArray()) {
       const name = String(row.table_name).replaceAll('"', '""');
       await conn.query(`CREATE OR REPLACE VIEW "${name}" AS SELECT * FROM fever.main."${name}"`);
+      await conn.query(`CREATE OR REPLACE VIEW "lab_sample_${name}" AS SELECT * FROM fever.main."${name}" ORDER BY ALL LIMIT 40`);
     }
   })().catch(error => { fever = undefined; throw error; });
   return fever;
