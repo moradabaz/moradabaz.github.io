@@ -47,6 +47,11 @@ import { sales, windowSQL } from '../../lib/sql-window';
         </label>
       </div>
       <pre aria-label="Generated SQL"><code id="sql">{windowSQL('partition', true)}</code></pre>
+      <div class="execution">
+        <button type="button" class="btn btn-secondary" id="execute">Run SQL again</button>
+        <p id="engine-status" role="status">Loading DuckDB-Wasm…</p>
+      </div>
+      <p class="note">Queries run automatically when blocks change. DuckDB executes locally in your browser; the SUM column shows its actual results.</p>
       <p class="note">Blocks and controls stay in sync. ROWS adds id as a tie-breaker. Adding a frame also adds its required ordering.</p>
     </section>
 
@@ -62,7 +67,7 @@ import { sales, windowSQL } from '../../lib/sql-window';
       <div class="table-wrap">
         <table>
           <caption>Sales · select a row to inspect its window</caption>
-          <thead><tr><th scope="col">Row</th><th scope="col">Customer</th><th scope="col">order_n</th><th scope="col">Amount</th><th scope="col">In frame?</th><th scope="col">SUM</th></tr></thead>
+          <thead><tr><th scope="col">Row</th><th scope="col">Customer</th><th scope="col">order_n</th><th scope="col">Amount</th><th scope="col">In frame?</th><th scope="col">SUM · DuckDB</th></tr></thead>
           <tbody>{sales.map((row, i) => (
             <tr data-row={i}>
               <th scope="row"><button type="button" class="row-button" data-index={i} aria-label={`Inspect row ${row.id}`}>{row.id}</button></th>
@@ -102,6 +107,42 @@ import { sales, windowSQL } from '../../lib/sql-window';
   let current = 0;
   let timer: ReturnType<typeof setInterval> | undefined;
   let explicitRange = false;
+  let results: Map<number, number> | undefined;
+  let queryVersion = 0;
+  const execute = document.querySelector<HTMLButtonElement>('#execute')!;
+  const engineStatus = document.querySelector<HTMLElement>('#engine-status')!;
+  let engineModule: Promise<typeof import('../../lib/sql-duckdb')> | undefined;
+
+  async function runQuery() {
+    const version = ++queryVersion;
+    const mode = modeInput.value as WindowMode;
+    const partitioned = partitionInput.value === 'customer';
+    const sql = windowSQL(mode, partitioned, !explicitRange);
+    stop();
+    results = undefined;
+    execute.disabled = true;
+    engineStatus.textContent = engineModule ? 'Executing SQL in DuckDB…' : 'Loading DuckDB-Wasm for the first query…';
+    engineStatus.dataset.state = 'loading';
+    render();
+    try {
+      engineModule ??= import('../../lib/sql-duckdb').catch(error => { engineModule = undefined; throw error; });
+      const actual = await (await engineModule).executeWindow(sql);
+      // A slower, older query must never overwrite the newest builder state.
+      if (version !== queryVersion) return;
+      if (actual.size !== sales.length || sales.some((row, i) => actual.get(row.id) !== frameIndices(i, mode, partitioned).reduce((total, j) => total + sales[j].amount, 0))) {
+        throw new Error('DuckDB results do not match the visual frame. Animation paused.');
+      }
+      results = actual;
+      engineStatus.textContent = `DuckDB executed ${actual.size} rows. All results match the animated frames.`;
+      engineStatus.dataset.state = 'ready';
+    } catch (error) {
+      if (version !== queryVersion) return;
+      engineStatus.textContent = `Could not run SQL: ${error instanceof Error ? error.message : String(error)}. Use Run SQL again to retry.`;
+      engineStatus.dataset.state = 'error';
+    } finally {
+      if (version === queryVersion) { execute.disabled = false; render(); }
+    }
+  }
   const slotLabels = {
     partition: document.querySelector<HTMLElement>('[data-slot="partition"] [data-slot-label]')!,
     order: document.querySelector<HTMLElement>('[data-slot="order"] [data-slot-label]')!,
@@ -131,6 +172,7 @@ import { sales, windowSQL } from '../../lib/sql-window';
     const partitioned = partitionInput.value === 'customer';
     const frame = frameIndices(current, mode, partitioned);
     const sum = frame.reduce((total, i) => total + sales[i].amount, 0);
+    play.disabled = !results;
     const row = sales[current];
     document.querySelector('#partition-help')!.textContent = partitioned
       ? `PARTITION BY starts a separate window for each customer. Row #${row.id} belongs to customer ${row.customer}; other customers cannot contribute. Unlike GROUP BY, this keeps every original row.`
@@ -165,9 +207,9 @@ import { sales, windowSQL } from '../../lib/sql-window';
       tr.classList.toggle('current', i === current);
       tr.querySelector('button')!.setAttribute('aria-pressed', String(i === current));
       tr.querySelector('[data-membership]')!.textContent = i === current ? '● Current · included' : frame.includes(i) ? '▧ Included' : '—';
-      tr.querySelector('[data-result]')!.textContent = String(frameIndices(i, mode, partitioned).reduce((total, j) => total + sales[j].amount, 0));
+      tr.querySelector('[data-result]')!.textContent = results ? String(results.get(sales[i].id)) : '—';
     });
-    document.querySelector('#explanation')!.textContent = `Row #${sales[current].id} sees ${frame.map(i => '#' + sales[i].id).join(', ')}. SUM = ${frame.map(i => sales[i].amount).join(' + ')} = ${sum}.`;
+    document.querySelector('#explanation')!.textContent = `Row #${sales[current].id} sees ${frame.map(i => '#' + sales[i].id).join(', ')}. Frame calculation: ${frame.map(i => sales[i].amount).join(' + ')} = ${sum}. ${results ? `DuckDB returns ${results.get(sales[current].id)} for this row.` : 'Waiting for a successful DuckDB query before playing the animation.'}`;
     document.querySelector('#semantics')!.textContent = mode === 'partition'
       ? 'Without ORDER BY, SUM sees the whole partition. Every row in that partition gets the same total.'
       : mode === 'range'
@@ -198,7 +240,8 @@ import { sales, windowSQL } from '../../lib/sql-window';
       });
     }
   }
-  function changed(message: string) { stop(); render(); document.querySelector('#builder-status')!.textContent = message; }
+  function changed(message: string) { document.querySelector('#builder-status')!.textContent = message; void runQuery(); }
+  execute.addEventListener('click', () => { void runQuery(); });
   function addBlock(block: string) {
     if (!['partition', 'order', 'range', 'rows', 'moving'].includes(block)) return;
     const oldMode = modeInput.value;
@@ -247,13 +290,14 @@ import { sales, windowSQL } from '../../lib/sql-window';
   document.querySelector('#reset')!.addEventListener('click', () => { stop(); current = 0; render(); });
   document.querySelectorAll<HTMLButtonElement>('[data-index]').forEach(button => button.addEventListener('click', () => { stop(); current = Number(button.dataset.index); render(); }));
   play.addEventListener('click', () => {
+    if (!results) return;
     if (timer !== undefined) { stop(); return; }
     if (current === sales.length - 1) current = 0;
     render(); play.textContent = 'Pause';
     timer = setInterval(() => { current++; render(); if (current === sales.length - 1) stop(); }, 1600);
   });
   document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
-  render();
+  void runQuery();
 </script>
 
 <style>
@@ -270,6 +314,9 @@ import { sales, windowSQL } from '../../lib/sql-window';
   .assembly { display: grid; gap: .6rem; }
   .clause-help { color: var(--text-muted); font-size: .9rem; margin: 0 .3rem .5rem; }
   .window-summary { margin-top: 1rem; padding: 1rem; background: var(--bg-subtle); border-radius: var(--radius-sm); }
+  .execution { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; margin-top: 1rem; }
+  #engine-status { flex: 1; min-width: 180px; font-size: .9rem; }
+  #engine-status[data-state="error"] { color: #b91c1c; }
   .slot { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; padding: .7rem; border: 2px dashed var(--border-color); border-radius: var(--radius-sm); min-height: 60px; }
   .slot > span { color: var(--text-muted); font-size: .8rem; min-width: 60px; }
   .slot code { flex: 1; overflow-wrap: anywhere; font-size: .85rem; }
