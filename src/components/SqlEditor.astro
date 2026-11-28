@@ -46,6 +46,8 @@ const relationships = `flowchart LR
   <textarea id="sql-editor" rows="10" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
   <div class="actions"><button type="button" id="editor-run" class="btn btn-primary">Run query</button><button type="button" id="editor-blocks" class="btn btn-secondary">Copy current blocks into editor</button></div>
   </div>
+  <label class="output-limit"><input type="checkbox" id="output-limit" checked /> Limit output to 10 rows</label>
+  <p class="note">Uncheck to display all rows returned by the SQL, without the previous 200-row cap. A LIMIT written in the SQL still applies. Output limits do not shorten partitions or frames; sample views and WHERE do change the input.</p>
   <p id="editor-status" role="status"></p>
   <div id="editor-results" class="scroll"></div>
   <section id="editor-visual" hidden>
@@ -53,6 +55,14 @@ const relationships = `flowchart LR
     <div class="actions"><button type="button" id="editor-prev" class="btn btn-secondary">← Previous</button><button type="button" id="editor-play" class="btn btn-primary">Play</button><button type="button" id="editor-next" class="btn btn-secondary">Next →</button></div>
     <p id="editor-step" aria-live="polite"></p>
     <div id="editor-input" class="scroll"></div>
+    <h3>Square, staircase and selected window</h3>
+    <p id="matrix-context"></p>
+    <div class="window-matrices">
+      <figure><figcaption>Whole partition · no window ORDER BY</figcaption><p id="square-result"></p><div class="scroll"><div id="query-square" class="window-grid"></div></div></figure>
+      <figure><figcaption>Cumulative RANGE · window ORDER BY</figcaption><p id="stair-result"></p><div class="scroll"><div id="query-stair" class="window-grid"></div></div></figure>
+      <figure><figcaption>Selected function and frame · actual query</figcaption><p id="actual-result"></p><div class="scroll"><div id="query-frame" class="window-grid"></div></div></figure>
+    </div>
+    <p class="note">Rows and columns use the same source-row numbers as the tables. The full input partition remains visible even when only 10 output rows are displayed. Cells show frame membership: NULL rows can belong to a frame even though SUM, AVG and COUNT(column) ignore their values. The first two grids compare aggregate frames; ranking and LAG/LEAD use the third grid for their actual context. Without a selected window ORDER BY, the first two frames are identical.</p>
   </section>
   <p id="visual-status" role="status"></p>
   <p class="note">Visual scope: one standalone SUM, AVG, COUNT, ROW_NUMBER, RANK, LAG or LEAD window, with AS alias, on one table (optional WHERE, ORDER BY and LIMIT). Joins, CTEs, multiple windows and other SQL still execute, with results only. Visual partitions are limited to 60 rows. LAG/LEAD offsets must be non-negative integer literals. Ranking highlights show ranking context, not an aggregate frame.</p>
@@ -70,6 +80,10 @@ const relationships = `flowchart LR
   let timer: ReturnType<typeof setInterval> | undefined;
   let data: Record<string, any>[] = [];
   let plan: ReturnType<typeof visualQuery>;
+  const limitInput = $('output-limit') as HTMLInputElement;
+  let matrixKey = '', matrixRequest = 0;
+  const matrixCache = new Map<string, Promise<Record<string, any>[]>>();
+  let matrixRows: Record<string, any>[] = [];
   const engine = () => import('../lib/sql-duckdb');
   function stop() { clearInterval(timer); timer = undefined; $('editor-play').textContent = 'Play'; }
   function example(fn: string) {
@@ -85,7 +99,7 @@ const relationships = `flowchart LR
   function table(target: HTMLElement, columns: string[], records: Record<string, any>[], classify?: (row: Record<string, any>) => string) {
     const el = document.createElement('table');
     const head = el.createTHead().insertRow();
-    columns.forEach(name => { const th = document.createElement('th'); th.scope = 'col'; th.textContent = name; head.append(th); });
+    columns.forEach(name => { const th = document.createElement('th'); th.scope = 'col'; th.textContent = ['__source','__lab_source'].includes(name) ? 'Source row' : name; head.append(th); });
     const body = el.createTBody();
     records.forEach(row => {
       const tr = body.insertRow(); tr.className = classify?.(row) ?? '';
@@ -110,9 +124,69 @@ const relationships = `flowchart LR
     resultRows.forEach((tr, i) => tr.classList.toggle('active', i === index));
     ($('editor-prev') as HTMLButtonElement).disabled = index === 0;
     ($('editor-next') as HTMLButtonElement).disabled = index === data.length - 1;
+    void drawMatrices(partition, current);
+  }
+  async function drawMatrices(partition: Record<string, any>[], current: number) {
+    if (!plan) return;
+    const ids = partition.map(item => Number(item.__source));
+    const key = ids.join(',');
+    if (key !== matrixKey) {
+      const request = ++matrixRequest, query = version;
+      matrixKey = key; matrixRows = [];
+      for (const id of ['query-square','query-stair','query-frame']) $(id).replaceChildren();
+      for (const id of ['square-result','stair-result','actual-result']) $(id).textContent = '';
+      $('matrix-context').textContent = 'Loading the full input partition…';
+      const activePlan = plan;
+      if (!matrixCache.has(key)) matrixCache.set(key, (async () => {
+        const result = await (await engine()).editorQuery(`SELECT * FROM (${activePlan.matrixSql}) AS matrix_input WHERE __lab_current IN (${ids.join(',')})`, null);
+        if (result.rows.length !== ids.length || new Set(result.rows.map(row => Number(row.__lab_current))).size !== ids.length) throw new Error('Input row identities changed. Matrix hidden to avoid inconsistent frames.');
+        return result.rows;
+      })());
+      try {
+        const full = await matrixCache.get(key)!;
+        if (query !== version || request !== matrixRequest) return;
+        // Check every displayed output of this partition against the matrix query.
+        for (const output of data.filter(item => ids.includes(Number(item.__lab_current)))) {
+          const match = full.find(item => Number(item.__lab_current) === Number(output.__lab_current));
+          if (!match || display(match[activePlan.resultColumn]) !== display(output[activePlan.resultColumn]) || display(Array.from(match.__lab_members ?? [], Number)) !== display(Array.from(output.__lab_members ?? [], Number))) throw new Error('Matrix and result disagree. Add unique ordering columns.');
+        }
+        matrixRows = full;
+        for (const [id, membership] of [['query-square','__lab_square'],['query-stair','__lab_stair'],['query-frame','__lab_members']]) {
+          const grid = $(id); grid.style.gridTemplateColumns = `4rem repeat(${ids.length}, minmax(26px, 1fr))`; grid.style.minWidth = `${64 + ids.length * 26}px`;
+          grid.setAttribute('role','img'); grid.setAttribute('aria-label', `${ids.length} by ${ids.length} input membership matrix`);
+          grid.append(document.createElement('span'));
+          ids.forEach(source => { const label = document.createElement('span'); label.textContent = `#${source}`; grid.append(label); });
+          ids.forEach(source => {
+            const label = document.createElement('span'); label.textContent = `#${source}`; label.dataset.matrixOutput = String(source); grid.append(label);
+            const info = full.find(item => Number(item.__lab_current) === source)!;
+            const members = new Set(Array.from(info[membership] ?? [], Number));
+            ids.forEach(input => {
+              const cell = document.createElement('span'); cell.className = `window-cell${members.has(input) ? ' member' : ''}`;
+              cell.dataset.matrixOutput = String(source); cell.dataset.matrixInput = String(input);
+              cell.title = `Output #${source}, input #${input}: ${members.has(input) ? 'included' : 'excluded'}`;
+              grid.append(cell);
+            });
+          });
+        }
+      } catch (error) {
+        if (query !== version || request !== matrixRequest) return;
+        matrixKey = ''; matrixCache.delete(key);
+        $('matrix-context').textContent = `Matrix unavailable: ${error instanceof Error ? error.message : String(error)}`;
+        return;
+      }
+    }
+    const selected = matrixRows.find(row => Number(row.__lab_current) === Number(data[index]?.__lab_current));
+    if (!selected || !plan) return;
+    current = Number(data[index].__lab_current);
+    $('matrix-context').textContent = `Full partition: ${ids.length} input rows. Following source row #${current}; blue cells belong to that frame. ${plan.ordered ? 'The staircase follows the selected window order, including ties.' : 'Choose a window ORDER BY in the blocks to reveal a staircase.'}`;
+    $('square-result').textContent = plan.aggregate ? `${plan.fn} = ${display(selected.__lab_square_value)}` : 'Aggregate frame comparison only';
+    $('stair-result').textContent = plan.aggregate ? `${plan.fn} = ${display(selected.__lab_stair_value)}` : 'Aggregate frame comparison only';
+    $('actual-result').textContent = `${plan.fn} = ${display(selected[plan.resultColumn])} · same result as the output table`;
+    document.querySelectorAll<HTMLElement>('[data-matrix-output]').forEach(cell => cell.classList.toggle('scanning', Number(cell.dataset.matrixOutput) === current));
   }
   function invalidate() {
     version++; stop(); data = []; plan = null;
+    matrixRequest++; matrixKey = ''; matrixRows = []; matrixCache.clear();
     $('editor-visual').hidden = true;
     $('editor-results').replaceChildren();
     $('visual-status').textContent = '';
@@ -125,10 +199,11 @@ const relationships = `flowchart LR
     run.disabled = true; $('editor-status').textContent = 'Executing in DuckDB…';
     try {
       const db = await engine();
-      const actual = await db.editorQuery(sql);
+      const outputLimit = limitInput.checked ? 10 : null;
+      const actual = await db.editorQuery(sql, outputLimit);
       if (request !== version) return;
-      table($('editor-results'), actual.columns, actual.rows.slice(0, 200));
-      $('editor-status').textContent = actual.rows.length > 200 ? 'Showing the first 200 rows. Add a WHERE or LIMIT to narrow the result.' : `${actual.rows.length} row(s) returned by DuckDB.`;
+      table($('editor-results'), actual.columns, actual.rows);
+      $('editor-status').textContent = `${actual.rows.length} row(s) returned by DuckDB.${outputLimit ? ' Output limited to 10; uncheck the limit to see all SQL results.' : ' Output limit disabled; any LIMIT in your SQL still applies.'}`;
       plan = visualQuery(sql);
       if (!plan) { $('visual-status').textContent = 'Results only: this query is outside the supported visual scope.'; return; }
       try {
@@ -137,15 +212,16 @@ const relationships = `flowchart LR
         const size = await db.editorQuery(plan.checkSql);
         if (request !== version) return;
         if (Number(size.rows[0]?.max_size ?? 0) > 60) throw new Error('A partition exceeds 60 rows. Narrow the input with WHERE (LIMIT only limits output).');
-        const visual = await db.editorQuery(plan.sql);
+        const visual = await db.editorQuery(plan.sql, outputLimit);
         if (request !== version) return;
         // Verify instrumentation did not change any original output values or order.
         const matched = actual.rows.length === visual.rows.length && actual.rows.every((row, i) => actual.columns.filter(c => c !== '__lab_id').every(c => display(row[c]) === display(visual.rows[i][c])));
         if (!matched) throw new Error('Row order or values changed during visual inspection. Add a unique ORDER BY tie-breaker.');
-        data = visual.rows.slice(0, 200);
+        data = visual.rows;
         if (!data.length) { $('visual-status').textContent = 'No rows to animate.'; return; }
         if (data.some(row => row.__lab_partition.length > 60)) throw new Error('A partition exceeds 60 rows. Narrow the input with WHERE (LIMIT only limits output).');
         index = 0; $('editor-visual').hidden = false;
+        table($('editor-results'), ['__lab_source', ...actual.columns], actual.rows.map((row, i) => ({...row,__lab_source:Number(data[i].__lab_current)})));
         $('visual-status').textContent = 'Input membership is computed by DuckDB using the same window clauses. Filled rows contribute; the outlined row is the current input. Source numbers identify input rows, not window positions.';
         draw();
       } catch (error) {
@@ -164,6 +240,10 @@ const relationships = `flowchart LR
   $('example-help').textContent = windowDescriptions[examples.value];
   examples.addEventListener('change', () => { $('example-help').textContent = windowDescriptions[examples.value]; editor.value = example(examples.value); void execute(); });
   run.addEventListener('click', () => { void execute(); });
+  limitInput.addEventListener('change', () => {
+    document.dispatchEvent(new CustomEvent('sql-lab:limit', {detail:limitInput.checked ? 10 : null}));
+    if (!builderMode) void execute();
+  });
   $('editor-blocks').addEventListener('click', () => { editor.value = $('sql').textContent ?? ''; void execute(); });
   $('editor-prev').addEventListener('click', () => { stop(); index = Math.max(0, index - 1); draw(); });
   $('editor-next').addEventListener('click', () => { stop(); index = Math.min(data.length - 1, index + 1); draw(); });
@@ -231,7 +311,17 @@ const relationships = `flowchart LR
   .scroll :global(.active) { outline: 2px solid var(--accent-blue); outline-offset: -2px; }
   #editor-visual { margin-top: 2rem; }
   .note { color: var(--text-muted); font-size: .9rem; }
+  .output-limit { display: flex; align-items: center; gap: .5rem; }
+  .window-matrices { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; min-width: 0; }
+  .window-matrices figure { min-width: 0; }
+  figcaption { font-weight: 600; margin-bottom: .5rem; }
+  .window-grid { display: grid; gap: 2px; font-size: .8rem; font-variant-numeric: tabular-nums; }
+  .window-grid :global(span) { display: flex; justify-content: center; align-items: center; }
+  .window-grid :global(.window-cell) { aspect-ratio: 1; background: var(--bg-subtle); transition: background-color .3s; }
+  .window-grid :global(.member) { background: #bae6fd; }
+  .window-grid :global(.scanning) { box-shadow: inset 0 2px var(--accent-blue), inset 0 -2px var(--accent-blue); }
+  .window-grid :global(.scanning.member) { background: #0284c7; }
   #schema-list :global(p) { overflow-wrap: anywhere; font-size: .9rem; }
   button:disabled { opacity: .5; }
-  @media(prefers-reduced-motion: reduce) { .scroll :global(tr) { transition: none; } }
+  @media(prefers-reduced-motion: reduce) { .scroll :global(tr), .window-grid :global(.window-cell) { transition: none; } }
 </style>

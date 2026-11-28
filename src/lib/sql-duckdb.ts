@@ -2,6 +2,7 @@ import * as duckdb from '@duckdb/duckdb-wasm';
 import wasm from '@duckdb/duckdb-wasm/dist/duckdb-mvp.wasm?url';
 import workerUrl from '@duckdb/duckdb-wasm/dist/duckdb-browser-mvp.worker.js?url';
 import { sales } from './sql-window';
+import { decimalText } from './sql-decimal';
 
 // Single-threaded, same-origin assets work on static hosts without COOP/COEP headers.
 let connection: Promise<duckdb.AsyncDuckDBConnection> | undefined;
@@ -51,15 +52,19 @@ export async function loadFever() {
   return fever;
 }
 
-export async function editorQuery(sql: string) {
+export async function editorQuery(sql: string, limit: number | null = 201) {
   await loadFever();
   const conn = await getConnection();
-  const table = await conn.query(`SELECT * FROM (${sql.trim().replace(/;+\s*$/, '')}) AS editor_result LIMIT 201`);
+  if (limit !== null && (!Number.isSafeInteger(limit) || limit < 1)) throw new Error('Invalid output limit');
+  const table = await conn.query(`SELECT * FROM (${sql.trim().replace(/;+\s*$/, '')}) AS editor_result${limit === null ? '' : ` LIMIT ${limit}`}`);
   const fields = table.schema.fields;
   return { columns: fields.map(field => field.name), rows: table.toArray().map(row => {
     const record = row.toJSON();
     for (const field of fields) {
       const value = record[field.name];
+      if (value != null && /^Decimal/.test(field.type.toString())) {
+        record[field.name] = decimalText(String(value), (field.type as unknown as {scale: number}).scale);
+      }
       if (value !== null && /^(Timestamp|Date)/.test(field.type.toString())) {
         const date = new Date(Number(value));
         if (!Number.isNaN(date.valueOf())) record[field.name] = date.toISOString();

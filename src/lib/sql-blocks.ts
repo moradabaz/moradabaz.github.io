@@ -10,7 +10,7 @@ export const windowDescriptions: Record<string, string> = {
 };
 export const quoteIdentifier = (name: string) => `"${name.replaceAll('"', '""')}"`;
 export const numericColumn = (column: Column) => /^(?:U?(?:TINY|SMALL|BIG|HUGE)?INT(?:EGER)?|FLOAT|DOUBLE|REAL|DECIMAL|NUMERIC)/i.test(column.type);
-export type BlockState = { table: string; sample: boolean; fn: string; value: string; columns: string[]; partition: string; order: string; direction: string; frame: string; offset: number; filter: string };
+export type BlockState = { table: string; sample: boolean; fn: string; value: string; columns: string[]; partition: string; order: string; direction: string; frame: string; offset: number; filter: string; limit?: number | null };
 export function blockSQL(state: BlockState, schema: Column[]): string {
   if (!windowDescriptions[state.fn]) throw new Error('Choose a supported window function.');
   const valid = new Set(schema.map(column => column.name));
@@ -38,5 +38,7 @@ export function blockSQL(state: BlockState, schema: Column[]): string {
   const projection = [...new Set(state.columns)].map(quoteIdentifier);
   const expression = `${state.fn}(${args}${offset ? `, ${state.offset}` : ''}) OVER (${clauses.length ? '\n    ' + clauses.join('\n    ') + '\n  ' : ''}) AS window_value`;
   // Always display in stable source order, independently of window ordering.
-  return `SELECT ${projection.length ? projection.join(', ') + ',\n  ' : ''}${expression}\nFROM ${quoteIdentifier(state.sample ? 'lab_sample_' + state.table : state.table)}${state.filter.trim() ? '\nWHERE ' + state.filter.trim() : ''}\nORDER BY ${schema.map(c => quoteIdentifier(c.name)).join(', ')};`;
+  const limit = state.limit === undefined ? 10 : state.limit;
+  if (limit !== null && (!Number.isSafeInteger(limit) || limit < 1)) throw new Error('Invalid output limit.');
+  return `SELECT ${projection.length ? projection.join(', ') + ',\n  ' : ''}${expression}\nFROM ${quoteIdentifier(state.sample ? 'lab_sample_' + state.table : state.table)}${state.filter.trim() ? '\nWHERE ' + state.filter.trim() : ''}\nORDER BY ${schema.map(c => quoteIdentifier(c.name)).join(', ')}${limit === null ? '' : `\nLIMIT ${limit}`};`;
 }

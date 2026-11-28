@@ -35,6 +35,7 @@
   const select = (id: string) => element(`block-${id}`) as HTMLSelectElement;
   let schema = new Map<string, Column[]>(), columns: Column[] = [];
   let updateTimer: ReturnType<typeof setTimeout> | undefined;
+  let outputLimit: number | null = 10;
   const field = (id: string) => element(`block-${id}`) as HTMLInputElement;
   const option = (value: string, label: string) => new Option(label, value);
   function choices(target: HTMLSelectElement, items: Column[], optional = false) {
@@ -53,7 +54,7 @@
       table: select('table').value, sample: select('sample').value === 'sample', fn, value: select('value').value,
       columns: Array.from(document.querySelectorAll<HTMLInputElement>('#block-columns input:checked'), el => el.value),
       partition: select('partition').value, order: select('order').value, direction: select('direction').value,
-      frame: select('frame').value, offset: Number(field('offset').value), filter: field('filter').value,
+      frame: select('frame').value, offset: Number(field('offset').value), filter: field('filter').value, limit: outputLimit,
     };
     document.querySelector('[data-ticket-label="partition"]')!.textContent = state.partition ? `PARTITION BY ${state.partition}` : 'No PARTITION BY · one partition';
     document.querySelector('[data-ticket-label="order"]')!.textContent = state.order ? `ORDER BY ${state.order} ${state.direction}` : 'No ORDER BY · whole partition';
@@ -101,6 +102,7 @@
     update();
   }
   select('table').addEventListener('change', tableChanged);
+  document.addEventListener('sql-lab:limit', event => { outputLimit = (event as CustomEvent<number | null>).detail; update(); });
   select('function').addEventListener('change', () => { valueChoices(); update(); });
   for (const name of ['sample','value','partition','order','direction','frame']) select(name).addEventListener('change', update);
   field('offset').addEventListener('input', update);

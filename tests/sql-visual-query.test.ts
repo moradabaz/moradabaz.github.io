@@ -2,6 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { visualQuery } from '../src/lib/sql-visual-query.ts';
 import { blockSQL, type BlockState } from '../src/lib/sql-blocks.ts';
+import { decimalText } from '../src/lib/sql-decimal.ts';
+test('Arrow decimals remain exact and display without JSON quotes', () => {
+  assert.equal(decimalText('1200',0),'1200');
+  assert.equal(decimalText('12345',2),'123.45');
+  assert.equal(decimalText('-1',3),'-0.001');
+  assert.equal(decimalText('900719925474099312345',2),'9007199254740993123.45');
+  assert.equal(decimalText('123',-2),'12300');
+});
 
 const columns = [{name:'session_id',type:'BIGINT'},{name:'event_id',type:'BIGINT'},{name:'capacity',type:'BIGINT'},{name:'name',type:'VARCHAR'}];
 const state: BlockState = {table:'event_sessions',sample:true,fn:'SUM',value:'capacity',columns:['session_id','capacity'],partition:'event_id',order:'capacity',direction:'DESC',frame:'moving',offset:1,filter:''};
@@ -19,6 +27,16 @@ test('builder validates value types, columns and required ordering', () => {
   assert.throws(()=>blockSQL({...state,value:'missing'},columns),/Unknown column/);
   assert.throws(()=>blockSQL({...state,fn:'LEAD',order:''},columns),/ORDER BY/);
   assert.match(blockSQL({...state,sample:false,order:'',partition:''},columns),/OVER \(\)/);
+});
+test('output LIMIT defaults to 10 and can be removed without changing the window', () => {
+  const limited = blockSQL(state, columns), unlimited = blockSQL({...state,limit:null},columns);
+  assert.match(limited, /LIMIT 10;$/);
+  assert.doesNotMatch(unlimited, /LIMIT/);
+  assert.equal(limited.replace('\nLIMIT 10',''), unlimited);
+  const plan = visualQuery(limited)!;
+  assert.doesNotMatch(plan.matrixSql, /LIMIT/);
+  assert.match(plan.matrixSql, /__lab_square_value/);
+  assert.match(plan.matrixSql, /__lab_stair_value/);
 });
 
 for (const fn of ['SUM', 'AVG', 'COUNT', 'ROW_NUMBER', 'RANK', 'LAG', 'LEAD']) {
