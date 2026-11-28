@@ -1,0 +1,173 @@
+<section class="editor" aria-labelledby="editor-title">
+  <h2 id="editor-title">SQL editor · Fever practice</h2>
+  <p>Query the synthetic Fever tables directly. Choose an example or write a SELECT / WITH query. Results show at most 200 rows.</p>
+  <details><summary>Tables and columns</summary><p id="schema-status">Loading dataset…</p><div id="schema-list"></div></details>
+  <label for="sql-example">Window example</label>
+  <select id="sql-example" aria-label="Window example">
+    {['SUM','AVG','COUNT','ROW_NUMBER','RANK','LAG','LEAD'].map(fn => <option>{fn}</option>)}
+  </select>
+  <label for="sql-editor">SQL query</label>
+  <textarea id="sql-editor" rows="10" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+  <div class="actions"><button type="button" id="editor-run" class="btn btn-primary">Run query</button><button type="button" id="editor-blocks" class="btn btn-secondary">Copy current blocks into editor</button></div>
+  <p id="editor-status" role="status"></p>
+  <div id="editor-results" class="scroll"></div>
+  <section id="editor-visual" hidden>
+    <h3>Editor animation</h3>
+    <div class="actions"><button type="button" id="editor-prev" class="btn btn-secondary">← Previous</button><button type="button" id="editor-play" class="btn btn-primary">Play</button><button type="button" id="editor-next" class="btn btn-secondary">Next →</button></div>
+    <p id="editor-step" aria-live="polite"></p>
+    <div id="editor-input" class="scroll"></div>
+  </section>
+  <p id="visual-status" role="status"></p>
+  <p class="note">Visual scope: one standalone SUM, AVG, COUNT, ROW_NUMBER, RANK, LAG or LEAD window, with AS alias, on one table (optional WHERE, ORDER BY and LIMIT). Joins, CTEs, multiple windows and other SQL still execute, with results only. Visual partitions are limited to 60 rows. LAG/LEAD offsets must be non-negative integer literals. Ranking highlights show ranking context, not an aggregate frame.</p>
+</section>
+
+<script>
+  import { visualQuery } from '../lib/sql-visual-query';
+  const $ = (id: string) => document.getElementById(id)!;
+  const editor = $('sql-editor') as HTMLTextAreaElement;
+  const run = $('editor-run') as HTMLButtonElement;
+  const examples = $('sql-example') as HTMLSelectElement;
+  let version = 0, index = 0;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let data: Record<string, any>[] = [];
+  let plan: ReturnType<typeof visualQuery>;
+  const engine = () => import('../lib/sql-duckdb');
+  function stop() { clearInterval(timer); timer = undefined; $('editor-play').textContent = 'Play'; }
+  function example(fn: string) {
+    const args = fn === 'COUNT' ? '*' : ['ROW_NUMBER', 'RANK'].includes(fn) ? '' : fn === 'LAG' || fn === 'LEAD' ? 'capacity, 1' : 'capacity';
+    const frame = ['SUM','AVG','COUNT'].includes(fn) ? '\n    ROWS BETWEEN 1 PRECEDING AND CURRENT ROW' : '';
+    return `SELECT session_id, event_id, capacity,\n  ${fn}(${args}) OVER (\n    PARTITION BY event_id\n    ORDER BY session_ts_utc, session_id${frame}\n  ) AS window_value\nFROM event_sessions\nWHERE event_id IN (1, 2)\nORDER BY event_id, session_ts_utc, session_id;`;
+  }
+  function display(value: any): string {
+    if (value === null || value === undefined) return 'NULL';
+    if (typeof value === 'object') return JSON.stringify(value, (_, item) => typeof item === 'bigint' ? String(item) : item);
+    return String(value);
+  }
+  function table(target: HTMLElement, columns: string[], records: Record<string, any>[], classify?: (row: Record<string, any>) => string) {
+    const el = document.createElement('table');
+    const head = el.createTHead().insertRow();
+    columns.forEach(name => { const th = document.createElement('th'); th.scope = 'col'; th.textContent = name; head.append(th); });
+    const body = el.createTBody();
+    records.forEach(row => {
+      const tr = body.insertRow(); tr.className = classify?.(row) ?? '';
+      columns.forEach(name => { tr.insertCell().textContent = display(row[name]); });
+    });
+    target.replaceChildren(el);
+  }
+  function draw() {
+    if (!data.length || !plan) return;
+    const row = data[index];
+    const partition = Array.from(row.__lab_partition as Iterable<any>).map(item => {
+      const record = JSON.parse(item.data); delete record.__lab_id;
+      return { __source: Number(item.id), ...record };
+    });
+    const members = new Set(Array.from((row.__lab_members ?? []) as Iterable<any>, Number));
+    const current = Number(row.__lab_current);
+    const role = ['LAG','LEAD'].includes(plan.fn) ? `reads the row ${plan.offset} position(s) ${plan.fn === 'LAG' ? 'before' : 'after'} it` : ['RANK','ROW_NUMBER'].includes(plan.fn) ? 'uses the highlighted ranking context' : 'aggregates the highlighted frame';
+    $('editor-step').textContent = `Output ${index + 1}/${data.length}: ${plan.fn} ${role}. Result: ${display(row[plan.resultColumn])}. ${members.size} highlighted input row(s). ${members.size === 0 && ['LAG','LEAD'].includes(plan.fn) ? 'No row exists at this offset; DuckDB uses the specified default, or NULL.' : ''}`;
+    const columns = ['__source', ...Object.keys(partition[0] ?? {}).filter(key => key !== '__source')];
+    table($('editor-input'), columns, partition, item => `${members.has(item.__source) ? 'included' : ''} ${item.__source === current ? 'active' : ''}`);
+    const resultRows = $('editor-results').querySelectorAll('tbody tr');
+    resultRows.forEach((tr, i) => tr.classList.toggle('active', i === index));
+    ($('editor-prev') as HTMLButtonElement).disabled = index === 0;
+    ($('editor-next') as HTMLButtonElement).disabled = index === data.length - 1;
+  }
+  function invalidate() {
+    version++; stop(); data = []; plan = null;
+    $('editor-visual').hidden = true;
+    $('editor-results').replaceChildren();
+    $('visual-status').textContent = '';
+    $('editor-status').textContent = 'Query changed. Run it to update results and animation.';
+    run.disabled = false;
+  }
+  async function execute() {
+    invalidate(); const request = version;
+    const sql = editor.value;
+    run.disabled = true; $('editor-status').textContent = 'Executing in DuckDB…';
+    try {
+      const db = await engine();
+      const actual = await db.editorQuery(sql);
+      if (request !== version) return;
+      table($('editor-results'), actual.columns, actual.rows.slice(0, 200));
+      $('editor-status').textContent = actual.rows.length > 200 ? 'Showing the first 200 rows. Add a WHERE or LIMIT to narrow the result.' : `${actual.rows.length} row(s) returned by DuckDB.`;
+      plan = visualQuery(sql);
+      if (!plan) { $('visual-status').textContent = 'Results only: this query is outside the supported visual scope.'; return; }
+      try {
+        // Check before collecting partition lists: a large table must not create
+        // quadratic metadata merely to discover it cannot be animated.
+        const size = await db.editorQuery(plan.checkSql);
+        if (request !== version) return;
+        if (Number(size.rows[0]?.max_size ?? 0) > 60) throw new Error('A partition exceeds 60 rows. Narrow the input with WHERE (LIMIT only limits output).');
+        const visual = await db.editorQuery(plan.sql);
+        if (request !== version) return;
+        // Verify instrumentation did not change any original output values or order.
+        const matched = actual.rows.length === visual.rows.length && actual.rows.every((row, i) => actual.columns.filter(c => c !== '__lab_id').every(c => display(row[c]) === display(visual.rows[i][c])));
+        if (!matched) throw new Error('Row order or values changed during visual inspection. Add a unique ORDER BY tie-breaker.');
+        data = visual.rows.slice(0, 200);
+        if (!data.length) { $('visual-status').textContent = 'No rows to animate.'; return; }
+        if (data.some(row => row.__lab_partition.length > 60)) throw new Error('A partition exceeds 60 rows. Narrow the input with WHERE (LIMIT only limits output).');
+        index = 0; $('editor-visual').hidden = false;
+        $('visual-status').textContent = 'Input membership is computed by DuckDB using the same window clauses. Filled rows contribute; the outlined row is the current input. Source numbers identify input rows, not window positions.';
+        draw();
+      } catch (error) {
+        if (request !== version) return;
+        data = []; $('editor-visual').hidden = true;
+        $('visual-status').textContent = `Results only: ${error instanceof Error ? error.message : String(error)}`;
+      }
+    } catch (error) {
+      if (request !== version) return;
+      $('editor-status').textContent = `SQL error: ${error instanceof Error ? error.message : String(error)}`;
+    } finally { if (request === version) run.disabled = false; }
+  }
+  editor.value = example('SUM');
+  editor.addEventListener('input', invalidate);
+  editor.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); void execute(); } });
+  examples.addEventListener('change', () => { editor.value = example(examples.value); void execute(); });
+  run.addEventListener('click', () => { void execute(); });
+  $('editor-blocks').addEventListener('click', () => { editor.value = $('sql').textContent ?? ''; void execute(); });
+  $('editor-prev').addEventListener('click', () => { stop(); index = Math.max(0, index - 1); draw(); });
+  $('editor-next').addEventListener('click', () => { stop(); index = Math.min(data.length - 1, index + 1); draw(); });
+  $('editor-play').addEventListener('click', () => {
+    if (timer !== undefined) { stop(); return; }
+    if (index === data.length - 1) index = 0;
+    draw(); $('editor-play').textContent = 'Pause';
+    timer = setInterval(() => { index++; draw(); if (index >= data.length - 1) stop(); }, 1500);
+  });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
+  document.addEventListener('sql-lab:workspace', stop);
+  async function schema() {
+    try {
+      const result = await (await engine()).feverSchema();
+      const grouped = new Map<string, string[]>();
+      result.rows.forEach(row => { const list = grouped.get(row.table_name) ?? []; list.push(`${row.column_name}: ${row.data_type}`); grouped.set(row.table_name, list); });
+      $('schema-list').replaceChildren(...Array.from(grouped, ([name, columns]) => {
+        const details = document.createElement('details'), title = document.createElement('summary'), p = document.createElement('p');
+        title.textContent = name; p.textContent = columns.join(' · '); details.append(title, p); return details;
+      }));
+      $('schema-status').textContent = `${grouped.size} Fever tables loaded, plus the sales demo. Original database attached read-only.`;
+    } catch (error) { $('schema-status').textContent = `Dataset unavailable: ${error instanceof Error ? error.message : String(error)}. Run a query to retry.`; }
+  }
+  void schema();
+  void execute();
+</script>
+
+<style>
+  .editor { margin-bottom: 2rem; }
+  h2, h3, p, details { margin-bottom: 1rem; }
+  label { display: block; margin: 1rem 0 .4rem; }
+  select, textarea { width: 100%; padding: .8rem; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: var(--bg-card); color: var(--text-main); font: inherit; }
+  textarea { font-family: var(--font-mono); font-size: .9rem; resize: vertical; line-height: 1.7; tab-size: 2; }
+  textarea:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
+  .actions { display: flex; flex-wrap: wrap; gap: .7rem; margin: 1rem 0; }
+  .scroll { overflow-x: auto; margin-bottom: 1rem; }
+  .scroll :global(table) { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .scroll :global(th), .scroll :global(td) { text-align: left; padding: .6rem; border-bottom: 1px solid var(--border-color); white-space: nowrap; }
+  .scroll :global(tr) { transition: background-color .3s; }
+  .scroll :global(.included) { background: #e0f2fe; }
+  .scroll :global(.active) { outline: 2px solid var(--accent-blue); outline-offset: -2px; }
+  #editor-visual { margin-top: 2rem; }
+  .note { color: var(--text-muted); font-size: .9rem; }
+  #schema-list :global(p) { overflow-wrap: anywhere; font-size: .9rem; }
+  button:disabled { opacity: .5; }
+  @media(prefers-reduced-motion: reduce) { .scroll :global(tr) { transition: none; } }
+</style>

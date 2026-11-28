@@ -1,0 +1,64 @@
+// Deliberately narrow recognizer. DuckDB executes other SELECT/CTE queries too,
+// but they must not be given an invented row-level visualization.
+type Token = { text: string; start: number; end: number; depth: number };
+function tokens(sql: string): Token[] {
+  const pattern = /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'|"(?:""|[^"])*"|[a-zA-Z_][\w$]*|\d+(?:\.\d+)?|[^\s]/g;
+  const result: Token[] = []; let depth = 0;
+  for (const match of sql.matchAll(pattern)) {
+    const text = match[0];
+    if (text.startsWith('--') || text.startsWith('/*')) continue;
+    if (text === ')') depth--;
+    result.push({ text, start: match.index!, end: match.index! + text.length, depth });
+    if (text === '(') depth++;
+  }
+  return result;
+}
+export type VisualQuery = { sql: string; checkSql: string; fn: string; resultColumn: string; offset: number };
+export function visualQuery(source: string): VisualQuery | null {
+  const sql = source.trim().replace(/;+\s*$/, '');
+  const ts = tokens(sql), upper = (i: number) => ts[i]?.text.toUpperCase();
+  const identifier = (s: string) => /^(?:[a-zA-Z_][\w$]*|"(?:""|[^"])+")$/.test(s);
+  if (upper(0) !== 'SELECT' || ts.some(t => /^__lab/i.test(t.text.replaceAll('"', '')))) return null;
+  if (ts.some(t => ['SELECT','JOIN','GROUP','HAVING','QUALIFY','UNION','INTERSECT','EXCEPT','DISTINCT','WINDOW','OFFSET'].includes(t.text.toUpperCase()) && t !== ts[0])) return null;
+  const from = ts.findIndex(t => t.depth === 0 && t.text.toUpperCase() === 'FROM');
+  if (from < 0 || !identifier(ts[from + 1]?.text ?? '')) return null;
+  let tableEnd = from + 2;
+  while (ts[tableEnd]?.text === '.' && identifier(ts[tableEnd + 1]?.text ?? '')) tableEnd += 2;
+  const table = sql.slice(ts[from + 1].start, ts[tableEnd - 1].end);
+  let alias = ts[tableEnd - 1].text;
+  if (upper(tableEnd) === 'AS') { if (!identifier(ts[tableEnd + 1]?.text ?? '')) return null; alias = ts[tableEnd + 1].text; tableEnd += 2; }
+  else if (ts[tableEnd] && !['WHERE','ORDER','LIMIT',';'].includes(upper(tableEnd)) && identifier(ts[tableEnd].text)) { alias = ts[tableEnd].text; tableEnd++; }
+  if (ts[tableEnd] && !['WHERE','ORDER','LIMIT'].includes(upper(tableEnd))) return null;
+  if (ts.filter(t => t.text.toUpperCase() === 'OVER').length !== 1) return null;
+  const over = ts.findIndex(t => t.text.toUpperCase() === 'OVER');
+  if (ts[over - 1]?.text !== ')' || ts[over + 1]?.text !== '(') return null;
+  let open = over - 2;
+  while (open > 0 && !(ts[open].text === '(' && ts[open].depth === ts[over - 1].depth)) open--;
+  const fn = upper(open - 1);
+  if (!['SUM','AVG','COUNT','ROW_NUMBER','RANK','LAG','LEAD'].includes(fn)) return null;
+  // Window must be a standalone projected expression with an explicit result alias.
+  if (!['SELECT', ','].includes(upper(open - 2))) return null;
+  let close = over + 2;
+  while (close < ts.length && !(ts[close].text === ')' && ts[close].depth === ts[over + 1].depth)) close++;
+  if (upper(close + 1) !== 'AS' || !identifier(ts[close + 2]?.text ?? '') || ![',','FROM'].includes(upper(close + 3))) return null;
+  const bodyTokens = ts.slice(over + 2, close);
+  if (bodyTokens.some(t => ['EXCLUDE','IGNORE','RESPECT','GROUPS'].includes(t.text.toUpperCase()))) return null;
+  const body = sql.slice(ts[over + 1].end, ts[close].start);
+  const frameStart = bodyTokens.find(t => ['ROWS','RANGE'].includes(t.text.toUpperCase()));
+  const ordering = frameStart ? sql.slice(ts[over + 1].end, frameStart.start) : body;
+  const orderStart = bodyTokens.find(t => t.text.toUpperCase() === 'ORDER');
+  const partition = orderStart ? sql.slice(ts[over + 1].end, orderStart.start) : ordering;
+  let members = body, offset = 1;
+  if (['LAG','LEAD'].includes(fn)) {
+    const args = sql.slice(ts[open].end, ts[over - 1].start).split(',').map(s => s.trim());
+    if (args.length > 3 || (args.length > 1 && !/^\d+$/.test(args[1])) || !orderStart) return null;
+    offset = args.length > 1 ? Number(args[1]) : 1;
+    members = `${ordering} ROWS BETWEEN ${offset} ${fn === 'LAG' ? 'PRECEDING' : 'FOLLOWING'} AND ${offset} ${fn === 'LAG' ? 'PRECEDING' : 'FOLLOWING'}`;
+  } else if (fn === 'ROW_NUMBER') members = `${ordering} ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`;
+  else if (fn === 'RANK') members = `${ordering}${orderStart ? ' RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW' : ''}`;
+  const metadata = `, list(__lab_id) OVER (${members}) AS __lab_members, list(struct_pack(id := __lab_id, data := to_json(${alias}))) OVER (${ordering} ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS __lab_partition, __lab_id AS __lab_current `;
+  const instrumented = sql.slice(0, ts[from].start) + metadata + 'FROM (SELECT *, row_number() OVER () AS __lab_id FROM ' + table + ') AS ' + alias + sql.slice(ts[tableEnd - 1].end);
+  const end = ts.find(t => t.start > ts[from].start && t.depth === 0 && ['ORDER','LIMIT'].includes(t.text.toUpperCase()))?.start ?? sql.length;
+  const checkSql = `SELECT max(__lab_size) AS max_size FROM (SELECT count(*) OVER (${partition}) AS __lab_size ${sql.slice(ts[from].start, end)})`;
+  return { sql: instrumented, checkSql, fn, resultColumn: ts[close + 2].text.replace(/^"|"$/g, '').replaceAll('""', '"'), offset };
+}

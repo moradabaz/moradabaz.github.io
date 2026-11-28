@@ -1,6 +1,7 @@
 ---
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import { sales, windowSQL } from '../../lib/sql-window';
+import SqlEditor from '../../components/SqlEditor.astro';
 ---
 
 <BaseLayout title="SQL Window Lab | Morad Abaz" description="Explore SQL window functions row by row. See partitions, ordering, frames and results change together.">
@@ -11,6 +12,12 @@ import { sales, windowSQL } from '../../lib/sql-window';
       <p class="intro">What does each row see? Change the window, then walk through the table to find out.</p>
     </header>
 
+    <div class="playback" aria-label="Workspace">
+      <button type="button" class="btn btn-secondary" id="show-editor" aria-pressed="true">SQL editor · Fever</button>
+      <button type="button" class="btn btn-secondary" id="show-blocks" aria-pressed="false">Syntax blocks · sales demo</button>
+    </div>
+    <div id="editor-workspace"><SqlEditor /></div>
+    <div id="blocks-workspace" hidden>
     <section class="glass-card builder" aria-labelledby="build-title">
       <h2 id="build-title">1. Build a window</h2>
       <p class="intro">Drag a syntax block into its matching slot, or click it to add it. Remove a clause with ×.</p>
@@ -92,6 +99,7 @@ import { sales, windowSQL } from '../../lib/sql-window';
       <div class="table-wrap"><table id="matrix"><caption>Frame membership · output rows × input rows</caption><thead><tr><th scope="col">Output ↓ / Input →</th>{sales.map(row => <th scope="col">#{row.id}</th>)}</tr></thead><tbody></tbody></table></div>
     </section>
     <p class="note">This is a model of SQL semantics, not an animation of a database engine's physical execution. Example data is fixed; order_n deliberately repeats for customer A.</p>
+    </div>
   </div>
 </BaseLayout>
 
@@ -167,6 +175,15 @@ import { sales, windowSQL } from '../../lib/sql-window';
   }
 
   function stop() { clearInterval(timer); timer = undefined; play.textContent = 'Play'; }
+  for (const workspace of ['editor', 'blocks']) {
+    document.getElementById(`show-${workspace}`)!.addEventListener('click', () => {
+      stop(); document.dispatchEvent(new Event('sql-lab:workspace'));
+      for (const name of ['editor', 'blocks']) {
+        document.getElementById(`${name}-workspace`)!.hidden = name !== workspace;
+        document.getElementById(`show-${name}`)!.setAttribute('aria-pressed', String(name === workspace));
+      }
+    });
+  }
   function render() {
     const mode = modeInput.value as WindowMode;
     const partitioned = partitionInput.value === 'customer';
