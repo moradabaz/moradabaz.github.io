@@ -24,10 +24,14 @@ import { sales, windowSQL } from '../../lib/sql-window';
       <div class="assembly" aria-label="Window clause builder">
         <code>SUM(amount) OVER (</code>
         <div class="slot" data-slot="partition"><span>Partition</span><code data-slot-label></code><button type="button" data-remove="partition" aria-label="Remove PARTITION BY">×</button></div>
+        <p class="clause-help" id="partition-help"></p>
         <div class="slot" data-slot="order"><span>Order</span><code data-slot-label></code><button type="button" data-remove="order" aria-label="Remove ORDER BY and explicit frame">×</button></div>
+        <p class="clause-help" id="order-help"></p>
         <div class="slot" data-slot="frame"><span>Frame</span><code data-slot-label></code><button type="button" data-remove="frame" aria-label="Remove explicit frame">×</button></div>
+        <p class="clause-help" id="frame-help"></p>
         <code>)</code>
       </div>
+      <p class="window-summary" id="window-summary"></p>
       <p class="note" id="builder-status" role="status">Drop blocks into their matching slots.</p>
       <div class="fields">
         <label>Partition
@@ -127,6 +131,21 @@ import { sales, windowSQL } from '../../lib/sql-window';
     const partitioned = partitionInput.value === 'customer';
     const frame = frameIndices(current, mode, partitioned);
     const sum = frame.reduce((total, i) => total + sales[i].amount, 0);
+    const row = sales[current];
+    document.querySelector('#partition-help')!.textContent = partitioned
+      ? `PARTITION BY starts a separate window for each customer. Row #${row.id} belongs to customer ${row.customer}; other customers cannot contribute. Unlike GROUP BY, this keeps every original row.`
+      : 'Without PARTITION BY, all six rows belong to one partition. A window can now include amounts from both customers.';
+    document.querySelector('#order-help')!.textContent = mode === 'partition'
+      ? 'Without window ORDER BY or an explicit frame, SUM includes the entire partition. Each output row sees the same square of input rows.'
+      : `ORDER BY orders rows inside each partition by order_n${mode === 'range' ? '' : ', then id to break ties'}. ${mode === 'range' && !explicitRange ? 'With no explicit frame, adding this block also changes SUM to cumulative RANGE.' : 'The frame below uses this order to choose contributing rows.'} This does not set the display order of the final table.`;
+    document.querySelector('#frame-help')!.textContent = mode === 'partition'
+      ? 'Default frame: the whole partition, including rows before and after the current row.'
+      : mode === 'range'
+      ? `${explicitRange ? 'Explicit' : 'Default'} cumulative RANGE: include every row whose order_n is less than or equal to ${row.order}. Equal values are peers and are included together, even if displayed after the current row.`
+      : mode === 'rows'
+      ? 'Cumulative ROWS: include positions from the start of the ordered partition through the current row. Following rows are excluded, even when they have the same order_n.'
+      : 'Moving ROWS: include the previous position and the current position only. At the start of a partition there is no previous row, so the frame contains just one row.';
+    document.querySelector('#window-summary')!.textContent = `Together, these clauses keep row #${row.id} and calculate its window_sum from ${frame.length} input row${frame.length === 1 ? '' : 's'}: ${frame.map(i => sales[i].amount).join(' + ')} = ${sum}. Follow the animation below to see this calculation for each output row.`;
     document.querySelector('#sql')!.textContent = windowSQL(mode, partitioned, !explicitRange);
     slotLabels.partition.textContent = partitioned ? 'PARTITION BY customer' : 'All rows (no clause)';
     slotLabels.order.textContent = mode === 'partition' ? 'No ORDER BY' : `ORDER BY order_n${mode === 'range' ? '' : ', id'}`;
@@ -182,10 +201,18 @@ import { sales, windowSQL } from '../../lib/sql-window';
   function changed(message: string) { stop(); render(); document.querySelector('#builder-status')!.textContent = message; }
   function addBlock(block: string) {
     if (!['partition', 'order', 'range', 'rows', 'moving'].includes(block)) return;
+    const oldMode = modeInput.value;
     if (block === 'partition') partitionInput.value = 'customer';
     else if (block === 'order') { if (modeInput.value === 'partition') { modeInput.value = 'range'; explicitRange = false; } }
     else { modeInput.value = block; explicitRange = block === 'range'; }
-    changed('Window updated. The SQL, highlighted frame and matrices now match your blocks.');
+    const messages: Record<string, string> = {
+      partition: 'PARTITION BY added: customer A and B now have independent windows.',
+      order: oldMode === 'partition' ? 'ORDER BY added: SUM now uses cumulative RANGE by default. The square becomes a staircase with shared steps for ties.' : 'ORDER BY is already present. The existing frame is preserved.',
+      range: 'RANGE added: accumulate through the current order_n, including all tied rows.',
+      rows: 'ROWS added: accumulate through the current position. id is added to ORDER BY to break ties consistently.',
+      moving: 'Moving ROWS added: sum the previous and current positions only. id is added to break ties consistently.',
+    };
+    changed(messages[block] + (oldMode === 'partition' && ['range', 'rows', 'moving'].includes(block) ? ' This builder also added ORDER BY for this frame.' : ''));
   }
   document.querySelectorAll<HTMLButtonElement>('[data-block]').forEach(button => {
     button.addEventListener('click', () => addBlock(button.dataset.block!));
@@ -206,7 +233,11 @@ import { sales, windowSQL } from '../../lib/sql-window';
     if (button.dataset.remove === 'partition') partitionInput.value = 'all';
     else if (button.dataset.remove === 'order') { modeInput.value = 'partition'; explicitRange = false; }
     else { modeInput.value = 'range'; explicitRange = false; }
-    changed('Clause removed. Default window semantics are shown in the empty slot.');
+    changed(button.dataset.remove === 'partition'
+      ? 'PARTITION BY removed: all customers now share one partition.'
+      : button.dataset.remove === 'order'
+      ? 'ORDER BY and the explicit frame removed: SUM returns to the whole partition.'
+      : 'Explicit frame removed: ORDER BY remains, so SUM returns to default cumulative RANGE, including ties.');
   }));
   [modeInput, partitionInput].forEach(input => input.addEventListener('change', () => { explicitRange = false; changed('Window updated from controls.'); }));
   document.querySelector('#compare-square')!.addEventListener('click', () => { modeInput.value = 'partition'; explicitRange = false; changed('No ORDER BY: every row sees its whole partition.'); });
@@ -237,6 +268,8 @@ import { sales, windowSQL } from '../../lib/sql-window';
   .syntax-block { padding: .6rem .8rem; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: var(--bg-main); color: var(--text-main); font: inherit; font-size: .85rem; cursor: grab; }
   .syntax-block[aria-pressed="true"] { border-color: var(--accent-blue); background: #e0f2fe; }
   .assembly { display: grid; gap: .6rem; }
+  .clause-help { color: var(--text-muted); font-size: .9rem; margin: 0 .3rem .5rem; }
+  .window-summary { margin-top: 1rem; padding: 1rem; background: var(--bg-subtle); border-radius: var(--radius-sm); }
   .slot { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; padding: .7rem; border: 2px dashed var(--border-color); border-radius: var(--radius-sm); min-height: 60px; }
   .slot > span { color: var(--text-muted); font-size: .8rem; min-width: 60px; }
   .slot code { flex: 1; overflow-wrap: anywhere; font-size: .85rem; }
