@@ -13,6 +13,22 @@ import { sales, windowSQL } from '../../lib/sql-window';
 
     <section class="glass-card builder" aria-labelledby="build-title">
       <h2 id="build-title">1. Build a window</h2>
+      <p class="intro">Drag a syntax block into its matching slot, or click it to add it. Remove a clause with ×.</p>
+      <div class="block-palette" aria-label="Syntax blocks">
+        <button class="syntax-block" type="button" draggable="true" data-block="partition">PARTITION BY customer</button>
+        <button class="syntax-block" type="button" draggable="true" data-block="order">ORDER BY order_n</button>
+        <button class="syntax-block" type="button" draggable="true" data-block="range">RANGE · cumulative</button>
+        <button class="syntax-block" type="button" draggable="true" data-block="rows">ROWS · cumulative</button>
+        <button class="syntax-block" type="button" draggable="true" data-block="moving">ROWS · previous + current</button>
+      </div>
+      <div class="assembly" aria-label="Window clause builder">
+        <code>SUM(amount) OVER (</code>
+        <div class="slot" data-slot="partition"><span>Partition</span><code data-slot-label></code><button type="button" data-remove="partition" aria-label="Remove PARTITION BY">×</button></div>
+        <div class="slot" data-slot="order"><span>Order</span><code data-slot-label></code><button type="button" data-remove="order" aria-label="Remove ORDER BY and explicit frame">×</button></div>
+        <div class="slot" data-slot="frame"><span>Frame</span><code data-slot-label></code><button type="button" data-remove="frame" aria-label="Remove explicit frame">×</button></div>
+        <code>)</code>
+      </div>
+      <p class="note" id="builder-status" role="status">Drop blocks into their matching slots.</p>
       <div class="fields">
         <label>Partition
           <select id="partition"><option value="customer">By customer</option><option value="all">All rows together</option></select>
@@ -27,7 +43,7 @@ import { sales, windowSQL } from '../../lib/sql-window';
         </label>
       </div>
       <pre aria-label="Generated SQL"><code id="sql">{windowSQL('partition', true)}</code></pre>
-      <p class="note">This first version builds SUM windows with controls. Free-form SQL and drag-and-drop are future extensions.</p>
+      <p class="note">Blocks and controls stay in sync. ROWS adds id as a tie-breaker. Adding a frame also adds its required ordering.</p>
     </section>
 
     <section aria-labelledby="explore-title">
@@ -57,6 +73,12 @@ import { sales, windowSQL } from '../../lib/sql-window';
 
     <section class="matrix-section" aria-labelledby="matrix-title">
       <h2 id="matrix-title">3. See every frame at once</h2>
+      <div class="comparison">
+        <figure><figcaption>Without ORDER BY · squares</figcaption><div class="frame-grid" id="square-grid" role="img" aria-label="Whole-partition membership matrix"></div></figure>
+        <figure><figcaption>With ORDER BY · staircase (RANGE)</figcaption><div class="frame-grid" id="stair-grid" role="img" aria-label="Cumulative RANGE membership matrix"></div></figure>
+      </div>
+      <p class="note">Both views follow the current row together. Columns are input rows #1–#6; rows are output rows #1–#6. Solid blocks show included inputs, ● marks the current output row. RANGE includes ties, so the staircase has a wider step at order_n = 2.</p>
+      <div class="playback"><button type="button" class="btn btn-secondary" id="compare-square">Use no ORDER BY</button><button type="button" class="btn btn-secondary" id="compare-stair">Use ORDER BY</button></div>
       <p class="intro">Each matrix row is an output row. A filled cell means the input row in that column contributes to its SUM.</p>
       <div class="table-wrap"><table id="matrix"><caption>Frame membership · output rows × input rows</caption><thead><tr><th scope="col">Output ↓ / Input →</th>{sales.map(row => <th scope="col">#{row.id}</th>)}</tr></thead><tbody></tbody></table></div>
     </section>
@@ -75,6 +97,29 @@ import { sales, windowSQL } from '../../lib/sql-window';
   const matrix = document.querySelector<HTMLTableSectionElement>('#matrix tbody')!;
   let current = 0;
   let timer: ReturnType<typeof setInterval> | undefined;
+  let explicitRange = false;
+  const slotLabels = {
+    partition: document.querySelector<HTMLElement>('[data-slot="partition"] [data-slot-label]')!,
+    order: document.querySelector<HTMLElement>('[data-slot="order"] [data-slot-label]')!,
+    frame: document.querySelector<HTMLElement>('[data-slot="frame"] [data-slot-label]')!,
+  };
+
+  // Keep cells mounted so membership changes animate rather than replacing the matrix.
+  sales.forEach(row => {
+    const tr = document.createElement('tr');
+    const th = document.createElement('th'); th.scope = 'row'; th.textContent = `#${row.id}`; tr.append(th);
+    sales.forEach(() => tr.append(document.createElement('td')));
+    matrix.append(tr);
+  });
+  for (const id of ['square-grid', 'stair-grid']) {
+    const grid = document.getElementById(id)!;
+    grid.append(document.createElement('span'));
+    sales.forEach(row => { const label = document.createElement('span'); label.textContent = `#${row.id}`; grid.append(label); });
+    sales.forEach((row, i) => {
+      const label = document.createElement('span'); label.dataset.gridRow = String(i); grid.append(label);
+      sales.forEach((_, j) => { const cell = document.createElement('span'); cell.className = 'frame-cell'; cell.dataset.output = String(i); cell.dataset.input = String(j); grid.append(cell); });
+    });
+  }
 
   function stop() { clearInterval(timer); timer = undefined; play.textContent = 'Play'; }
   function render() {
@@ -82,7 +127,17 @@ import { sales, windowSQL } from '../../lib/sql-window';
     const partitioned = partitionInput.value === 'customer';
     const frame = frameIndices(current, mode, partitioned);
     const sum = frame.reduce((total, i) => total + sales[i].amount, 0);
-    document.querySelector('#sql')!.textContent = windowSQL(mode, partitioned);
+    document.querySelector('#sql')!.textContent = windowSQL(mode, partitioned, !explicitRange);
+    slotLabels.partition.textContent = partitioned ? 'PARTITION BY customer' : 'All rows (no clause)';
+    slotLabels.order.textContent = mode === 'partition' ? 'No ORDER BY' : `ORDER BY order_n${mode === 'range' ? '' : ', id'}`;
+    slotLabels.frame.textContent = mode === 'partition' ? 'Whole partition (default)' : mode === 'range' && !explicitRange ? 'Cumulative RANGE (default)' : mode === 'moving' ? 'ROWS BETWEEN 1 PRECEDING AND CURRENT ROW' : `${mode.toUpperCase()} BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`;
+    document.querySelector<HTMLButtonElement>('[data-remove="partition"]')!.disabled = !partitioned;
+    document.querySelector<HTMLButtonElement>('[data-remove="order"]')!.disabled = mode === 'partition';
+    document.querySelector<HTMLButtonElement>('[data-remove="frame"]')!.disabled = mode === 'partition' || (mode === 'range' && !explicitRange);
+    document.querySelectorAll<HTMLButtonElement>('[data-block]').forEach(button => {
+      const block = button.dataset.block;
+      button.setAttribute('aria-pressed', String(block === 'partition' ? partitioned : block === 'order' ? mode !== 'partition' : block === mode && (block !== 'range' || explicitRange)));
+    });
     document.querySelector('#position')!.textContent = `Row ${current + 1} of ${sales.length}`;
     previous.disabled = current === 0;
     next.disabled = current === sales.length - 1;
@@ -97,23 +152,65 @@ import { sales, windowSQL } from '../../lib/sql-window';
     document.querySelector('#semantics')!.textContent = mode === 'partition'
       ? 'Without ORDER BY, SUM sees the whole partition. Every row in that partition gets the same total.'
       : mode === 'range'
-      ? 'RANGE includes all peers with the same order_n. Rows #2 and #3 have order_n = 2, so both see 175 with customer partitioning. This explicit frame also makes the usual ordered SUM default visible.'
+      ? 'RANGE includes all peers with the same order_n. Rows #2 and #3 have order_n = 2, so both see 175 with customer partitioning. With ORDER BY and no explicit frame, SUM uses this cumulative RANGE by default.'
       : 'ROWS uses positions in the window order. The id tie-breaker makes that order deterministic. The final ORDER BY only arranges the displayed output; it does not define the window.';
-    matrix.replaceChildren(...sales.map((row, i) => {
-      const tr = document.createElement('tr');
+    sales.forEach((_, i) => {
+      const tr = matrix.rows[i];
       tr.classList.toggle('selected-frame', i === current);
-      const th = document.createElement('th'); th.scope = 'row'; th.textContent = `#${row.id}`; tr.append(th);
       const members = frameIndices(i, mode, partitioned);
       sales.forEach((input, j) => {
-        const td = document.createElement('td');
+        const td = tr.cells[j + 1];
         td.classList.toggle('member', members.includes(j));
         td.textContent = members.includes(j) ? String(input.amount) : '—';
-        tr.append(td);
       });
-      return tr;
-    }));
+    });
+    for (const [id, compareMode] of [['square-grid', 'partition'], ['stair-grid', 'range']] as const) {
+      const grid = document.getElementById(id)!;
+      grid.querySelectorAll<HTMLElement>('[data-grid-row]').forEach(label => {
+        const i = Number(label.dataset.gridRow); label.textContent = `${i === current ? '● ' : ''}#${i + 1}`;
+      });
+      grid.querySelectorAll<HTMLElement>('.frame-cell').forEach(cell => {
+        const i = Number(cell.dataset.output), j = Number(cell.dataset.input);
+        const included = frameIndices(i, compareMode, partitioned).includes(j);
+        cell.classList.toggle('filled', included);
+        cell.classList.toggle('scanning', i === current);
+        cell.textContent = included && i === current ? String(sales[j].amount) : '';
+        cell.setAttribute('aria-label', `Output #${i + 1}, input #${j + 1}: ${included ? 'included' : 'excluded'}`);
+      });
+    }
   }
-  [modeInput, partitionInput].forEach(input => input.addEventListener('change', () => { stop(); render(); }));
+  function changed(message: string) { stop(); render(); document.querySelector('#builder-status')!.textContent = message; }
+  function addBlock(block: string) {
+    if (!['partition', 'order', 'range', 'rows', 'moving'].includes(block)) return;
+    if (block === 'partition') partitionInput.value = 'customer';
+    else if (block === 'order') { if (modeInput.value === 'partition') { modeInput.value = 'range'; explicitRange = false; } }
+    else { modeInput.value = block; explicitRange = block === 'range'; }
+    changed('Window updated. The SQL, highlighted frame and matrices now match your blocks.');
+  }
+  document.querySelectorAll<HTMLButtonElement>('[data-block]').forEach(button => {
+    button.addEventListener('click', () => addBlock(button.dataset.block!));
+    button.addEventListener('dragstart', e => { e.dataTransfer?.setData('text/plain', button.dataset.block!); if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy'; });
+  });
+  document.querySelectorAll<HTMLElement>('[data-slot]').forEach(slot => {
+    slot.addEventListener('dragover', e => { e.preventDefault(); slot.classList.add('drag-over'); });
+    slot.addEventListener('dragleave', () => slot.classList.remove('drag-over'));
+    slot.addEventListener('drop', e => {
+      e.preventDefault(); slot.classList.remove('drag-over');
+      const block = e.dataTransfer?.getData('text/plain') ?? '';
+      const target = block === 'partition' ? 'partition' : block === 'order' ? 'order' : 'frame';
+      if (slot.dataset.slot !== target) { document.querySelector('#builder-status')!.textContent = 'Drop this block into its matching partition, order or frame slot.'; return; }
+      addBlock(block);
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-remove]').forEach(button => button.addEventListener('click', () => {
+    if (button.dataset.remove === 'partition') partitionInput.value = 'all';
+    else if (button.dataset.remove === 'order') { modeInput.value = 'partition'; explicitRange = false; }
+    else { modeInput.value = 'range'; explicitRange = false; }
+    changed('Clause removed. Default window semantics are shown in the empty slot.');
+  }));
+  [modeInput, partitionInput].forEach(input => input.addEventListener('change', () => { explicitRange = false; changed('Window updated from controls.'); }));
+  document.querySelector('#compare-square')!.addEventListener('click', () => { modeInput.value = 'partition'; explicitRange = false; changed('No ORDER BY: every row sees its whole partition.'); });
+  document.querySelector('#compare-stair')!.addEventListener('click', () => { modeInput.value = 'range'; explicitRange = false; changed('ORDER BY added: the default cumulative RANGE includes the current value and its peers.'); });
   previous.addEventListener('click', () => { stop(); current = Math.max(0, current - 1); render(); });
   next.addEventListener('click', () => { stop(); current = Math.min(sales.length - 1, current + 1); render(); });
   document.querySelector('#reset')!.addEventListener('click', () => { stop(); current = 0; render(); });
@@ -136,6 +233,23 @@ import { sales, windowSQL } from '../../lib/sql-window';
   .intro { color: var(--text-muted); margin: .7rem 0 1.2rem; }
   .builder, .explanation { padding: 1.4rem; }
   .fields { display: grid; grid-template-columns: 1fr 2fr; gap: 1rem; margin: 1rem 0; }
+  .block-palette { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0; }
+  .syntax-block { padding: .6rem .8rem; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: var(--bg-main); color: var(--text-main); font: inherit; font-size: .85rem; cursor: grab; }
+  .syntax-block[aria-pressed="true"] { border-color: var(--accent-blue); background: #e0f2fe; }
+  .assembly { display: grid; gap: .6rem; }
+  .slot { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; padding: .7rem; border: 2px dashed var(--border-color); border-radius: var(--radius-sm); min-height: 60px; }
+  .slot > span { color: var(--text-muted); font-size: .8rem; min-width: 60px; }
+  .slot code { flex: 1; overflow-wrap: anywhere; font-size: .85rem; }
+  .slot button { padding: .4rem .7rem; font: inherit; background: var(--bg-subtle); border: 1px solid var(--border-color); border-radius: 6px; cursor: pointer; }
+  .slot.drag-over { background: #e0f2fe; border-color: var(--accent-blue); }
+  .comparison { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin: 1rem 0; }
+  figcaption { font-weight: 500; margin-bottom: .5rem; }
+  .frame-grid { display: grid; grid-template-columns: 2.5rem repeat(6, minmax(0, 1fr)); gap: 2px; font-size: .8rem; font-variant-numeric: tabular-nums; }
+  .frame-grid > :global(span) { display: flex; align-items: center; justify-content: center; }
+  .frame-grid :global(.frame-cell) { aspect-ratio: 1; background: var(--bg-subtle); transition: background-color .4s, box-shadow .4s; }
+  .frame-grid :global(.frame-cell.filled) { background: #bae6fd; }
+  .frame-grid :global(.frame-cell.scanning) { box-shadow: inset 0 2px var(--accent-blue), inset 0 -2px var(--accent-blue); }
+  .frame-grid :global(.frame-cell.scanning.filled) { background: #0284c7; color: white; }
   label { display: grid; gap: .35rem; font-weight: 500; }
   select { width: 100%; min-width: 0; padding: .7rem; font: inherit; color: var(--text-main); background: var(--bg-main); border: 1px solid var(--border-color); border-radius: var(--radius-sm); }
   pre { overflow-x: auto; padding: 1rem; background: var(--bg-subtle); border-radius: var(--radius-sm); font-size: .85rem; line-height: 1.7; }
@@ -156,9 +270,10 @@ import { sales, windowSQL } from '../../lib/sql-window';
   button:disabled { opacity: .45; cursor: default; }
   button:focus-visible, select:focus-visible { outline: 3px solid var(--accent-blue); outline-offset: 2px; }
   .explanation { margin-top: 1rem; border-left: 3px solid var(--accent-blue); }
-  #matrix td { text-align: center; }
-  #matrix .member { background: #e0f2fe; color: #075985; }
-  #matrix .selected-frame { outline: 2px solid var(--accent-blue); outline-offset: -2px; }
-  @media(max-width: 640px) { .fields { grid-template-columns: 1fr; } .builder, .explanation { padding: 1rem; } th, td { padding: .6rem .45rem; } }
-  @media(prefers-reduced-motion: reduce) { tbody tr { transition: none; } }
+  #matrix :global(th), #matrix :global(td) { padding: .65rem .7rem; border-bottom: 1px solid var(--border-color); }
+  #matrix :global(td) { text-align: center; transition: background-color .4s, color .4s; }
+  #matrix :global(.member) { background: #e0f2fe; color: #075985; }
+  #matrix :global(.selected-frame) { outline: 2px solid var(--accent-blue); outline-offset: -2px; }
+  @media(max-width: 640px) { .fields, .comparison { grid-template-columns: 1fr; } .builder, .explanation { padding: 1rem; } th, td { padding: .6rem .45rem; } }
+  @media(prefers-reduced-motion: reduce) { tbody tr, #matrix :global(td), .frame-grid :global(.frame-cell) { transition: none; } }
 </style>

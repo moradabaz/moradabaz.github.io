@@ -19,10 +19,10 @@ export function frameIndices(index: number, mode: WindowMode, partitioned: boole
   return partition.slice(mode === 'moving' ? Math.max(0, position - 1) : 0, position + 1).map(({ i }) => i);
 }
 
-export function windowSQL(mode: WindowMode, partitioned: boolean): string {
+export function windowSQL(mode: WindowMode, partitioned: boolean, implicitFrame = false): string {
   const clauses = partitioned ? ['PARTITION BY customer'] : [];
   if (mode !== 'partition') clauses.push(`ORDER BY order_n${mode === 'range' ? '' : ', id'}`);
-  if (mode === 'range') clauses.push('RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW');
+  if (mode === 'range' && !implicitFrame) clauses.push('RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW');
   if (mode === 'rows') clauses.push('ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW');
   if (mode === 'moving') clauses.push('ROWS BETWEEN 1 PRECEDING AND CURRENT ROW');
   return `SELECT id, customer, order_n, amount,\n  SUM(amount) OVER (${clauses.length ? '\n    ' + clauses.join('\n    ') + '\n  ' : ''}) AS window_sum\nFROM sales\nORDER BY customer, order_n, id;`;
