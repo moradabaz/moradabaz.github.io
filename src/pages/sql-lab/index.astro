@@ -1,0 +1,164 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { sales, windowSQL } from '../../lib/sql-window';
+---
+
+<BaseLayout title="SQL Window Lab | Morad Abaz" description="Explore SQL window functions row by row. See partitions, ordering, frames and results change together.">
+  <div class="container lab">
+    <header>
+      <span class="badge badge-purple">Interactive lab · Proof of concept</span>
+      <h1>See your SQL <span class="gradient-text">window</span></h1>
+      <p class="intro">What does each row see? Change the window, then walk through the table to find out.</p>
+    </header>
+
+    <section class="glass-card builder" aria-labelledby="build-title">
+      <h2 id="build-title">1. Build a window</h2>
+      <div class="fields">
+        <label>Partition
+          <select id="partition"><option value="customer">By customer</option><option value="all">All rows together</option></select>
+        </label>
+        <label>Order and frame
+          <select id="mode">
+            <option value="partition">No ORDER BY · whole partition</option>
+            <option value="range">ORDER BY · cumulative RANGE</option>
+            <option value="rows">ORDER BY · cumulative ROWS</option>
+            <option value="moving">ORDER BY · previous + current row</option>
+          </select>
+        </label>
+      </div>
+      <pre aria-label="Generated SQL"><code id="sql">{windowSQL('partition', true)}</code></pre>
+      <p class="note">This first version builds SUM windows with controls. Free-form SQL and drag-and-drop are future extensions.</p>
+    </section>
+
+    <section aria-labelledby="explore-title">
+      <div class="section-head"><h2 id="explore-title">2. Follow a row</h2><span id="position">Row 1 of 6</span></div>
+      <div class="playback" aria-label="Playback controls">
+        <button id="previous" class="btn btn-secondary" type="button">← Previous</button>
+        <button id="play" class="btn btn-primary" type="button">Play</button>
+        <button id="next" class="btn btn-secondary" type="button">Next →</button>
+        <button id="reset" class="btn btn-secondary" type="button">Start over</button>
+      </div>
+      <div class="legend"><span>● Current row</span><span>▧ Rows in its frame</span><span>— Outside frame</span></div>
+      <div class="table-wrap">
+        <table>
+          <caption>Sales · select a row to inspect its window</caption>
+          <thead><tr><th scope="col">Row</th><th scope="col">Customer</th><th scope="col">order_n</th><th scope="col">Amount</th><th scope="col">In frame?</th><th scope="col">SUM</th></tr></thead>
+          <tbody>{sales.map((row, i) => (
+            <tr data-row={i}>
+              <th scope="row"><button type="button" class="row-button" data-index={i} aria-label={`Inspect row ${row.id}`}>{row.id}</button></th>
+              <td>{row.customer}</td><td>{row.order}</td><td>{row.amount}</td><td data-membership></td><td class="result" data-result></td>
+            </tr>
+          ))}</tbody>
+        </table>
+      </div>
+      <div class="glass-card explanation" aria-live="polite" aria-atomic="true"><p id="explanation"></p></div>
+      <p class="note" id="semantics"></p>
+    </section>
+
+    <section class="matrix-section" aria-labelledby="matrix-title">
+      <h2 id="matrix-title">3. See every frame at once</h2>
+      <p class="intro">Each matrix row is an output row. A filled cell means the input row in that column contributes to its SUM.</p>
+      <div class="table-wrap"><table id="matrix"><caption>Frame membership · output rows × input rows</caption><thead><tr><th scope="col">Output ↓ / Input →</th>{sales.map(row => <th scope="col">#{row.id}</th>)}</tr></thead><tbody></tbody></table></div>
+    </section>
+    <p class="note">This is a model of SQL semantics, not an animation of a database engine's physical execution. Example data is fixed; order_n deliberately repeats for customer A.</p>
+  </div>
+</BaseLayout>
+
+<script>
+  import { sales, frameIndices, windowSQL, type WindowMode } from '../../lib/sql-window';
+  const modeInput = document.querySelector<HTMLSelectElement>('#mode')!;
+  const partitionInput = document.querySelector<HTMLSelectElement>('#partition')!;
+  const play = document.querySelector<HTMLButtonElement>('#play')!;
+  const previous = document.querySelector<HTMLButtonElement>('#previous')!;
+  const next = document.querySelector<HTMLButtonElement>('#next')!;
+  const rows = document.querySelectorAll<HTMLTableRowElement>('[data-row]');
+  const matrix = document.querySelector<HTMLTableSectionElement>('#matrix tbody')!;
+  let current = 0;
+  let timer: ReturnType<typeof setInterval> | undefined;
+
+  function stop() { clearInterval(timer); timer = undefined; play.textContent = 'Play'; }
+  function render() {
+    const mode = modeInput.value as WindowMode;
+    const partitioned = partitionInput.value === 'customer';
+    const frame = frameIndices(current, mode, partitioned);
+    const sum = frame.reduce((total, i) => total + sales[i].amount, 0);
+    document.querySelector('#sql')!.textContent = windowSQL(mode, partitioned);
+    document.querySelector('#position')!.textContent = `Row ${current + 1} of ${sales.length}`;
+    previous.disabled = current === 0;
+    next.disabled = current === sales.length - 1;
+    rows.forEach((tr, i) => {
+      tr.classList.toggle('in-frame', frame.includes(i));
+      tr.classList.toggle('current', i === current);
+      tr.querySelector('button')!.setAttribute('aria-pressed', String(i === current));
+      tr.querySelector('[data-membership]')!.textContent = i === current ? '● Current · included' : frame.includes(i) ? '▧ Included' : '—';
+      tr.querySelector('[data-result]')!.textContent = String(frameIndices(i, mode, partitioned).reduce((total, j) => total + sales[j].amount, 0));
+    });
+    document.querySelector('#explanation')!.textContent = `Row #${sales[current].id} sees ${frame.map(i => '#' + sales[i].id).join(', ')}. SUM = ${frame.map(i => sales[i].amount).join(' + ')} = ${sum}.`;
+    document.querySelector('#semantics')!.textContent = mode === 'partition'
+      ? 'Without ORDER BY, SUM sees the whole partition. Every row in that partition gets the same total.'
+      : mode === 'range'
+      ? 'RANGE includes all peers with the same order_n. Rows #2 and #3 have order_n = 2, so both see 175 with customer partitioning. This explicit frame also makes the usual ordered SUM default visible.'
+      : 'ROWS uses positions in the window order. The id tie-breaker makes that order deterministic. The final ORDER BY only arranges the displayed output; it does not define the window.';
+    matrix.replaceChildren(...sales.map((row, i) => {
+      const tr = document.createElement('tr');
+      tr.classList.toggle('selected-frame', i === current);
+      const th = document.createElement('th'); th.scope = 'row'; th.textContent = `#${row.id}`; tr.append(th);
+      const members = frameIndices(i, mode, partitioned);
+      sales.forEach((input, j) => {
+        const td = document.createElement('td');
+        td.classList.toggle('member', members.includes(j));
+        td.textContent = members.includes(j) ? String(input.amount) : '—';
+        tr.append(td);
+      });
+      return tr;
+    }));
+  }
+  [modeInput, partitionInput].forEach(input => input.addEventListener('change', () => { stop(); render(); }));
+  previous.addEventListener('click', () => { stop(); current = Math.max(0, current - 1); render(); });
+  next.addEventListener('click', () => { stop(); current = Math.min(sales.length - 1, current + 1); render(); });
+  document.querySelector('#reset')!.addEventListener('click', () => { stop(); current = 0; render(); });
+  document.querySelectorAll<HTMLButtonElement>('[data-index]').forEach(button => button.addEventListener('click', () => { stop(); current = Number(button.dataset.index); render(); }));
+  play.addEventListener('click', () => {
+    if (timer !== undefined) { stop(); return; }
+    if (current === sales.length - 1) current = 0;
+    render(); play.textContent = 'Pause';
+    timer = setInterval(() => { current++; render(); if (current === sales.length - 1) stop(); }, 1600);
+  });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
+  render();
+</script>
+
+<style>
+  .lab { padding-top: 3rem; padding-bottom: 4rem; }
+  header, section { margin-bottom: 2.5rem; }
+  h1 { margin: .8rem 0; }
+  h2 { font-size: 1.25rem; }
+  .intro { color: var(--text-muted); margin: .7rem 0 1.2rem; }
+  .builder, .explanation { padding: 1.4rem; }
+  .fields { display: grid; grid-template-columns: 1fr 2fr; gap: 1rem; margin: 1rem 0; }
+  label { display: grid; gap: .35rem; font-weight: 500; }
+  select { width: 100%; min-width: 0; padding: .7rem; font: inherit; color: var(--text-main); background: var(--bg-main); border: 1px solid var(--border-color); border-radius: var(--radius-sm); }
+  pre { overflow-x: auto; padding: 1rem; background: var(--bg-subtle); border-radius: var(--radius-sm); font-size: .85rem; line-height: 1.7; }
+  .note { font-size: .9rem; color: var(--text-muted); margin-top: 1rem; }
+  .section-head, .playback, .legend { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-bottom: 1rem; }
+  .section-head { justify-content: space-between; }
+  .legend { font-size: .85rem; color: var(--text-muted); }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; text-align: left; }
+  caption { text-align: left; color: var(--text-muted); font-size: .85rem; margin-bottom: .5rem; }
+  th, td { padding: .65rem .7rem; border-bottom: 1px solid var(--border-color); white-space: nowrap; }
+  thead { font-size: .85rem; }
+  tbody tr { transition: background-color .3s; }
+  .in-frame { background: #e0f2fe; }
+  .current { background: #bae6fd; outline: 2px solid var(--accent-blue); outline-offset: -2px; }
+  .result { font-weight: 600; color: #075985; }
+  .row-button { border: 1px solid var(--border-color); border-radius: 6px; padding: .35rem .7rem; background: var(--bg-card); color: var(--text-main); font: inherit; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: default; }
+  button:focus-visible, select:focus-visible { outline: 3px solid var(--accent-blue); outline-offset: 2px; }
+  .explanation { margin-top: 1rem; border-left: 3px solid var(--accent-blue); }
+  #matrix td { text-align: center; }
+  #matrix .member { background: #e0f2fe; color: #075985; }
+  #matrix .selected-frame { outline: 2px solid var(--accent-blue); outline-offset: -2px; }
+  @media(max-width: 640px) { .fields { grid-template-columns: 1fr; } .builder, .explanation { padding: 1rem; } th, td { padding: .6rem .45rem; } }
+  @media(prefers-reduced-motion: reduce) { tbody tr { transition: none; } }
+</style>
