@@ -54,6 +54,8 @@ const relationships = `flowchart LR
     <h3>Query animation</h3>
     <div class="actions"><button type="button" id="editor-prev" class="btn btn-secondary">← Previous</button><button type="button" id="editor-play" class="btn btn-primary">Play</button><button type="button" id="editor-next" class="btn btn-secondary">Next →</button></div>
     <p id="editor-step" aria-live="polite"></p>
+    <p class="note">Select any result row or matrix row. Row-label buttons also work with the keyboard. Selecting a comparison matrix explains that reference frame; the actual SQL result stays unchanged. Manual selection pauses playback.</p>
+    <div class="calculation" aria-live="polite" aria-atomic="true"><h4>Selected row calculation</h4><p id="row-calculation"></p></div>
     <div id="editor-input" class="scroll"></div>
     <h3>Square, staircase and selected window</h3>
     <p id="matrix-context"></p>
@@ -71,6 +73,7 @@ const relationships = `flowchart LR
 <script>
   import { visualQuery } from '../lib/sql-visual-query';
   import { windowDescriptions } from '../lib/sql-blocks';
+  import { explainCalculation } from '../lib/sql-explanation';
   const $ = (id: string) => document.getElementById(id)!;
   const editor = $('sql-editor') as HTMLTextAreaElement;
   const run = $('editor-run') as HTMLButtonElement;
@@ -84,6 +87,40 @@ const relationships = `flowchart LR
   let matrixKey = '', matrixRequest = 0;
   const matrixCache = new Map<string, Promise<Record<string, any>[]>>();
   let matrixRows: Record<string, any>[] = [];
+  type SelectionView = 'actual' | 'square' | 'stair';
+  let selectionView: SelectionView = 'actual';
+  let inspected: Record<string, any> | undefined;
+  const selectedRow = () => inspected ?? data[index];
+  function selectRow(source: number, view: SelectionView) {
+    if (!plan || !Number.isSafeInteger(source)) return;
+    const visible = data.findIndex(row => Number(row.__lab_current) === source);
+    const row = visible >= 0 ? data[visible] : matrixRows.find(row => Number(row.__lab_current) === source);
+    if (!row) return;
+    stop(); selectionView = view;
+    inspected = visible >= 0 ? undefined : row;
+    if (visible >= 0) index = visible;
+    draw();
+  }
+  function membership(row: Record<string, any>) {
+    return selectionView === 'square' ? row.__lab_square : selectionView === 'stair' ? row.__lab_stair : row.__lab_members;
+  }
+  function explainSelection() {
+    const row = selectedRow();
+    if (!row || !plan) return;
+    const current = Number(row.__lab_current);
+    const full = matrixRows.find(item => Number(item.__lab_current) === current);
+    if (!full) { $('row-calculation').textContent = 'Loading the exact input values from DuckDB…'; return; }
+    const ids = Array.from(membership(full) ?? [], Number);
+    const inputs = new Map(matrixRows.map(item => [Number(item.__lab_current), item.__lab_argument]));
+    const result = selectionView === 'square' ? full.__lab_square_value : selectionView === 'stair' ? full.__lab_stair_value : full[plan.resultColumn];
+    const name = selectionView === 'actual' ? 'Actual query' : selectionView === 'square' ? 'Whole-partition reference' : 'Cumulative RANGE reference';
+    $('row-calculation').textContent = `${name}. ` + explainCalculation({
+      fn: plan.fn, argument: plan.argument, countStar: plan.countStar, offset: plan.offset,
+      current, members: ids.map(id => ({id, value: inputs.get(id)})), peers: full.__lab_peers?.length ?? 0,
+      result: display(result), reference: selectionView !== 'actual',
+    }) + (selectionView !== 'actual' ? ` Actual SQL result for this source row: ${display(full[plan.resultColumn])}.` : '')
+      + (inspected ? ' This input row is outside the displayed SQL output. Its value is inspected without changing the output limit. Play resumes from the first displayed result.' : '');
+  }
   const engine = () => import('../lib/sql-duckdb');
   function stop() { clearInterval(timer); timer = undefined; $('editor-play').textContent = 'Play'; }
   function example(fn: string) {
@@ -103,27 +140,40 @@ const relationships = `flowchart LR
     const body = el.createTBody();
     records.forEach(row => {
       const tr = body.insertRow(); tr.className = classify?.(row) ?? '';
-      columns.forEach(name => { tr.insertCell().textContent = display(row[name]); });
+      if (target.id === 'editor-results' && row.__lab_source !== undefined) tr.dataset.resultSource = String(row.__lab_source);
+      columns.forEach(name => {
+        const cell = tr.insertCell();
+        if (target.id === 'editor-results' && name === '__lab_source') {
+          const button = document.createElement('button'); button.type = 'button'; button.className = 'source-select';
+          button.textContent = display(row[name]); button.setAttribute('aria-label',`Select source row #${row[name]} in query results`);
+          cell.append(button);
+        } else cell.textContent = display(row[name]);
+      });
     });
     target.replaceChildren(el);
   }
   function draw() {
     if (!data.length || !plan) return;
-    const row = data[index];
+    const row = selectedRow();
     const partition = Array.from(row.__lab_partition as Iterable<any>).map(item => {
       const record = JSON.parse(item.data); delete record.__lab_id;
       return { __source: Number(item.id), ...record };
     });
-    const members = new Set(Array.from((row.__lab_members ?? []) as Iterable<any>, Number));
+    const members = new Set(Array.from((membership(row) ?? []) as Iterable<any>, Number));
     const current = Number(row.__lab_current);
     const role = ['LAG','LEAD'].includes(plan.fn) ? `reads the row ${plan.offset} position(s) ${plan.fn === 'LAG' ? 'before' : 'after'} it` : ['RANK','ROW_NUMBER'].includes(plan.fn) ? 'uses the highlighted ranking context' : 'aggregates the highlighted frame';
-    $('editor-step').textContent = `Output ${index + 1}/${data.length}: ${plan.fn} ${role}. Result: ${display(row[plan.resultColumn])}. ${members.size} highlighted input row(s). ${members.size === 0 && ['LAG','LEAD'].includes(plan.fn) ? 'No row exists at this offset; DuckDB uses the specified default, or NULL.' : ''}`;
+    $('editor-step').textContent = `${inspected ? `Source #${current} (outside displayed output)` : `Output ${index + 1}/${data.length}, source #${current}`}: ${plan.fn} ${role}. Actual query result: ${display(row[plan.resultColumn])}. ${selectionView === 'actual' ? 'Actual query' : selectionView === 'square' ? 'Whole-partition reference' : 'Cumulative RANGE reference'}: ${members.size} highlighted input row(s).`;
     const columns = ['__source', ...Object.keys(partition[0] ?? {}).filter(key => key !== '__source')];
     table($('editor-input'), columns, partition, item => `${members.has(item.__source) ? 'included' : ''} ${item.__source === current ? 'active' : ''}`);
     const resultRows = $('editor-results').querySelectorAll('tbody tr');
-    resultRows.forEach((tr, i) => tr.classList.toggle('active', i === index));
-    ($('editor-prev') as HTMLButtonElement).disabled = index === 0;
-    ($('editor-next') as HTMLButtonElement).disabled = index === data.length - 1;
+    resultRows.forEach(tr => {
+      const active = Number((tr as HTMLElement).dataset.resultSource) === current;
+      tr.classList.toggle('active', active);
+      tr.querySelector('button')?.setAttribute('aria-pressed', String(active));
+    });
+    ($('editor-prev') as HTMLButtonElement).disabled = !!inspected || index === 0;
+    ($('editor-next') as HTMLButtonElement).disabled = !!inspected || index === data.length - 1;
+    explainSelection();
     void drawMatrices(partition, current);
   }
   async function drawMatrices(partition: Record<string, any>[], current: number) {
@@ -153,11 +203,12 @@ const relationships = `flowchart LR
         matrixRows = full;
         for (const [id, membership] of [['query-square','__lab_square'],['query-stair','__lab_stair'],['query-frame','__lab_members']]) {
           const grid = $(id); grid.style.gridTemplateColumns = `4rem repeat(${ids.length}, minmax(26px, 1fr))`; grid.style.minWidth = `${64 + ids.length * 26}px`;
-          grid.setAttribute('role','img'); grid.setAttribute('aria-label', `${ids.length} by ${ids.length} input membership matrix`);
+          grid.setAttribute('role','group'); grid.setAttribute('aria-label', `${ids.length} by ${ids.length} input membership matrix. Select an output row using its label.`);
           grid.append(document.createElement('span'));
           ids.forEach(source => { const label = document.createElement('span'); label.textContent = `#${source}`; grid.append(label); });
           ids.forEach(source => {
-            const label = document.createElement('span'); label.textContent = `#${source}`; label.dataset.matrixOutput = String(source); grid.append(label);
+            const label = document.createElement('button'); label.type = 'button'; label.className = 'source-select'; label.textContent = `#${source}`; label.dataset.matrixOutput = String(source);
+            label.setAttribute('aria-label',`Select source row #${source} in ${id === 'query-square' ? 'whole-partition reference' : id === 'query-stair' ? 'cumulative RANGE reference' : 'actual query'}`); grid.append(label);
             const info = full.find(item => Number(item.__lab_current) === source)!;
             const members = new Set(Array.from(info[membership] ?? [], Number));
             ids.forEach(input => {
@@ -175,17 +226,24 @@ const relationships = `flowchart LR
         return;
       }
     }
-    const selected = matrixRows.find(row => Number(row.__lab_current) === Number(data[index]?.__lab_current));
+    const selected = matrixRows.find(row => Number(row.__lab_current) === Number(selectedRow()?.__lab_current));
     if (!selected || !plan) return;
-    current = Number(data[index].__lab_current);
+    current = Number(selectedRow().__lab_current);
     $('matrix-context').textContent = `Full partition: ${ids.length} input rows. Following source row #${current}; blue cells belong to that frame. ${plan.ordered ? 'The staircase follows the selected window order, including ties.' : 'Choose a window ORDER BY in the blocks to reveal a staircase.'}`;
     $('square-result').textContent = plan.aggregate ? `${plan.fn} = ${display(selected.__lab_square_value)}` : 'Aggregate frame comparison only';
     $('stair-result').textContent = plan.aggregate ? `${plan.fn} = ${display(selected.__lab_stair_value)}` : 'Aggregate frame comparison only';
-    $('actual-result').textContent = `${plan.fn} = ${display(selected[plan.resultColumn])} · same result as the output table`;
-    document.querySelectorAll<HTMLElement>('[data-matrix-output]').forEach(cell => cell.classList.toggle('scanning', Number(cell.dataset.matrixOutput) === current));
+    $('actual-result').textContent = `${plan.fn} = ${display(selected[plan.resultColumn])} · ${inspected ? 'inspected outside the output limit' : 'same result as the output table'}`;
+    document.querySelectorAll<HTMLElement>('[data-matrix-output]').forEach(cell => {
+      const active = Number(cell.dataset.matrixOutput) === current;
+      cell.classList.toggle('scanning', active);
+      if (cell instanceof HTMLButtonElement) cell.setAttribute('aria-pressed',String(active && (cell.closest('#query-square') ? selectionView === 'square' : cell.closest('#query-stair') ? selectionView === 'stair' : selectionView === 'actual')));
+    });
+    explainSelection();
   }
   function invalidate() {
     version++; stop(); data = []; plan = null;
+    inspected = undefined; selectionView = 'actual'; $('row-calculation').textContent = '';
+    for (const id of ['query-square','query-stair','query-frame']) $(id).replaceChildren();
     matrixRequest++; matrixKey = ''; matrixRows = []; matrixCache.clear();
     $('editor-visual').hidden = true;
     $('editor-results').replaceChildren();
@@ -240,15 +298,27 @@ const relationships = `flowchart LR
   $('example-help').textContent = windowDescriptions[examples.value];
   examples.addEventListener('change', () => { $('example-help').textContent = windowDescriptions[examples.value]; editor.value = example(examples.value); void execute(); });
   run.addEventListener('click', () => { void execute(); });
+  $('editor-results').addEventListener('click', event => {
+    const row = (event.target as HTMLElement).closest<HTMLElement>('[data-result-source]');
+    if (row) selectRow(Number(row.dataset.resultSource), 'actual');
+  });
+  for (const [id, view] of [['query-square','square'],['query-stair','stair'],['query-frame','actual']] as const) {
+    $(id).addEventListener('click', event => {
+      const cell = (event.target as HTMLElement).closest<HTMLElement>('[data-matrix-output]');
+      if (cell) selectRow(Number(cell.dataset.matrixOutput), view);
+    });
+  }
   limitInput.addEventListener('change', () => {
     document.dispatchEvent(new CustomEvent('sql-lab:limit', {detail:limitInput.checked ? 10 : null}));
     if (!builderMode) void execute();
   });
   $('editor-blocks').addEventListener('click', () => { editor.value = $('sql').textContent ?? ''; void execute(); });
-  $('editor-prev').addEventListener('click', () => { stop(); index = Math.max(0, index - 1); draw(); });
-  $('editor-next').addEventListener('click', () => { stop(); index = Math.min(data.length - 1, index + 1); draw(); });
+  $('editor-prev').addEventListener('click', () => { stop(); inspected = undefined; selectionView = 'actual'; index = Math.max(0, index - 1); draw(); });
+  $('editor-next').addEventListener('click', () => { stop(); inspected = undefined; selectionView = 'actual'; index = Math.min(data.length - 1, index + 1); draw(); });
   $('editor-play').addEventListener('click', () => {
     if (timer !== undefined) { stop(); return; }
+    if (inspected) index = 0;
+    inspected = undefined; selectionView = 'actual';
     if (index === data.length - 1) index = 0;
     draw(); $('editor-play').textContent = 'Pause';
     timer = setInterval(() => { index++; draw(); if (index >= data.length - 1) stop(); }, 1500);
@@ -321,6 +391,13 @@ const relationships = `flowchart LR
   .window-grid :global(.member) { background: #bae6fd; }
   .window-grid :global(.scanning) { box-shadow: inset 0 2px var(--accent-blue), inset 0 -2px var(--accent-blue); }
   .window-grid :global(.scanning.member) { background: #0284c7; }
+  .scroll :global([data-result-source]), .window-grid :global([data-matrix-output]) { cursor: pointer; }
+  .editor :global(.source-select) { font: inherit; color: var(--accent-blue); background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 5px; padding: .3rem; cursor: pointer; }
+  .editor :global(.source-select:focus-visible) { outline: 3px solid var(--accent-blue); outline-offset: 2px; }
+  .window-grid :global(button.source-select) { padding: 0; min-height: 0; border: 0; border-radius: 0; line-height: 1.2; background: transparent; }
+  .calculation { padding: 1rem; margin: 1rem 0; border-left: 3px solid var(--accent-blue); background: var(--bg-subtle); border-radius: 8px; overflow-wrap: anywhere; }
+  .calculation h4 { margin-bottom: .5rem; }
+  .calculation p { margin-bottom: 0; }
   #schema-list :global(p) { overflow-wrap: anywhere; font-size: .9rem; }
   button:disabled { opacity: .5; }
   @media(prefers-reduced-motion: reduce) { .scroll :global(tr), .window-grid :global(.window-cell) { transition: none; } }

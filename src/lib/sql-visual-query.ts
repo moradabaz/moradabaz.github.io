@@ -13,7 +13,7 @@ function tokens(sql: string): Token[] {
   }
   return result;
 }
-export type VisualQuery = { sql: string; matrixSql: string; checkSql: string; fn: string; resultColumn: string; offset: number; ordered: boolean; aggregate: boolean };
+export type VisualQuery = { sql: string; matrixSql: string; checkSql: string; fn: string; resultColumn: string; offset: number; ordered: boolean; aggregate: boolean; argument: string | null; countStar: boolean };
 export function visualQuery(source: string): VisualQuery | null {
   const sql = source.trim().replace(/;+\s*$/, '');
   const ts = tokens(sql), upper = (i: number) => ts[i]?.text.toUpperCase();
@@ -57,12 +57,15 @@ export function visualQuery(source: string): VisualQuery | null {
   } else if (fn === 'ROW_NUMBER') members = `${ordering} ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`;
   else if (fn === 'RANK') members = `${ordering}${orderStart ? ' RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW' : ''}`;
   const aggregate = ['SUM','AVG','COUNT'].includes(fn);
+  const rawArgument = sql.slice(ts[open].end, ts[over - 1].start).trim();
+  const countStar = fn === 'COUNT' && rawArgument === '*';
+  const argument = aggregate ? (countStar ? null : rawArgument) : ['LAG','LEAD'].includes(fn) ? rawArgument.split(',')[0].trim() : null;
   const call = sql.slice(ts[open - 1].start, ts[over - 1].end);
-  const metadata = `, list(__lab_id) OVER (${members}) AS __lab_members, list(struct_pack(id := __lab_id, data := to_json(${alias}))) OVER (${ordering} ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS __lab_partition, __lab_id AS __lab_current, list(__lab_id) OVER (${partition}) AS __lab_square, list(__lab_id) OVER (${ordering}) AS __lab_stair, ${aggregate ? `${call} OVER (${partition})` : 'NULL'} AS __lab_square_value, ${aggregate ? `${call} OVER (${ordering})` : 'NULL'} AS __lab_stair_value `;
+  const metadata = `, list(__lab_id) OVER (${members}) AS __lab_members, list(struct_pack(id := __lab_id, data := to_json(${alias}))) OVER (${ordering} ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS __lab_partition, __lab_id AS __lab_current, list(__lab_id) OVER (${partition}) AS __lab_square, list(__lab_id) OVER (${ordering}) AS __lab_stair, ${aggregate ? `${call} OVER (${partition})` : 'NULL'} AS __lab_square_value, ${aggregate ? `${call} OVER (${ordering})` : 'NULL'} AS __lab_stair_value, ${argument ?? 'NULL'} AS __lab_argument, list(__lab_id) OVER (${orderStart ? `${ordering} RANGE BETWEEN CURRENT ROW AND CURRENT ROW` : partition}) AS __lab_peers `;
   const prefix = sql.slice(0, ts[from].start) + metadata + 'FROM (SELECT *, row_number() OVER () AS __lab_id FROM ' + table + ') AS ' + alias;
   const instrumented = prefix + sql.slice(ts[tableEnd - 1].end);
   const end = ts.find(t => t.start > ts[from].start && t.depth === 0 && ['ORDER','LIMIT'].includes(t.text.toUpperCase()))?.start ?? sql.length;
   const checkSql = `SELECT max(__lab_size) AS max_size FROM (SELECT count(*) OVER (${partition}) AS __lab_size ${sql.slice(ts[from].start, end)})`;
   const matrixSql = prefix + sql.slice(ts[tableEnd - 1].end, end);
-  return { sql: instrumented, matrixSql, checkSql, fn, resultColumn: ts[close + 2].text.replace(/^"|"$/g, '').replaceAll('""', '"'), offset, ordered: !!orderStart, aggregate };
+  return { sql: instrumented, matrixSql, checkSql, fn, resultColumn: ts[close + 2].text.replace(/^"|"$/g, '').replaceAll('""', '"'), offset, ordered: !!orderStart, aggregate, argument, countStar };
 }

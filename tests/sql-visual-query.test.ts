@@ -3,6 +3,32 @@ import assert from 'node:assert/strict';
 import { visualQuery } from '../src/lib/sql-visual-query.ts';
 import { blockSQL, type BlockState } from '../src/lib/sql-blocks.ts';
 import { decimalText } from '../src/lib/sql-decimal.ts';
+import { explainCalculation, type Calculation } from '../src/lib/sql-explanation.ts';
+const calculation: Calculation = { fn:'SUM',argument:'amount',countStar:false,offset:1,current:3,members:[{id:1,value:'100'},{id:2,value:null},{id:3,value:'25'}],peers:1,result:'125',reference:false };
+test('explains exact SUM and AVG terms, skipping NULL inputs', () => {
+  assert.match(explainCalculation(calculation),/100 \+ 25 = 125/);
+  assert.match(explainCalculation(calculation),/1 NULL/);
+  assert.match(explainCalculation({...calculation,fn:'AVG',result:'62.5'}),/\(100 \+ 25\) \/ 2 = 62.5/);
+});
+test('distinguishes COUNT star, COUNT column and all-null aggregates', () => {
+  assert.match(explainCalculation({...calculation,fn:'COUNT',countStar:true,result:'3'}),/every included row: 3 = 3/);
+  assert.match(explainCalculation({...calculation,fn:'COUNT',result:'2'}),/non-null values: 2 = 2/);
+  assert.match(explainCalculation({...calculation,members:[{id:2,value:null}],result:'NULL'}),/no non-null inputs/);
+});
+test('explains ranking gaps and offset defaults without inventing aggregates', () => {
+  assert.match(explainCalculation({...calculation,fn:'RANK',peers:2,result:'2'}),/Rank = 1 \+ 1 = 2/);
+  assert.match(explainCalculation({...calculation,fn:'ROW_NUMBER',result:'3'}),/3 position\(s\)/);
+  assert.match(explainCalculation({...calculation,fn:'LAG',members:[],result:'-1'}),/specified default, or NULL: -1/);
+  assert.match(explainCalculation({...calculation,fn:'LEAD',members:[{id:4,value:null}],result:'NULL'}),/row exists but its value is NULL/);
+  assert.match(explainCalculation({...calculation,fn:'RANK',reference:true}),/not how RANK calculates/);
+});
+test('visual metadata evaluates the original argument and peer group in DuckDB', () => {
+  const plan = visualQuery('SELECT id, SUM(CAST(amount AS DECIMAL(18,2))) OVER (ORDER BY order_n) AS v FROM sales ORDER BY id')!;
+  assert.equal(plan.argument,'CAST(amount AS DECIMAL(18,2))');
+  assert.match(plan.sql,/CAST\(amount AS DECIMAL\(18,2\)\) AS __lab_argument/);
+  assert.match(plan.sql,/RANGE BETWEEN CURRENT ROW AND CURRENT ROW/);
+  assert.equal(visualQuery('SELECT COUNT(*) OVER () AS n FROM sales')!.countStar,true);
+});
 test('Arrow decimals remain exact and display without JSON quotes', () => {
   assert.equal(decimalText('1200',0),'1200');
   assert.equal(decimalText('12345',2),'123.45');
