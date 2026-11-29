@@ -6,6 +6,28 @@ import { decimalText } from '../src/lib/sql-decimal.ts';
 import { explainCalculation, type Calculation } from '../src/lib/sql-explanation.ts';
 import { projectedInputs, columnRoles } from '../src/lib/sql-projection.ts';
 import { gridInputValue, gridResultValue, compactGridValue } from '../src/lib/sql-grid-values.ts';
+import { explainCell, type CellInspection } from '../src/lib/sql-cell-inspection.ts';
+const cell: CellInspection = {output:2,input:1,ids:[1,2,3],members:[1,2],peers:[2],fn:'SUM',view:'actual',ordered:true,frameKind:'rows',frameClause:'ROWS BETWEEN 1 PRECEDING AND CURRENT ROW',offset:1,countStar:false,inputValue:100,inputKey:'100',outputKey:'50'};
+test('cell inspection explains concrete ROWS bounds and excluded positions', () => {
+  assert.match(explainCell(cell),/positions 1–2.*inside/);
+  assert.match(explainCell({...cell,input:3}),/excluded.*after the end/);
+});
+test('cell inspection distinguishes RANGE peers, direction and reference frames', () => {
+  assert.match(explainCell({...cell,input:3,peers:[2,3],members:[1,2,3],frameKind:'range',frameClause:'range between unbounded preceding and current row'}),/all peers/);
+  assert.match(explainCell({...cell,input:3,view:'stair'}),/comes after.*excluded/);
+  assert.match(explainCell({...cell,view:'square',members:[1,2,3]}),/whole-partition frame.*reference frame/);
+});
+test('cell inspection handles offsets, empty frames and NULL aggregate inputs', () => {
+  assert.match(explainCell({...cell,fn:'LAG',offset:2,output:1,members:[]}),/position does not exist/);
+  assert.match(explainCell({...cell,members:[]}),/empty frame/);
+  assert.match(explainCell({...cell,inputValue:null}),/belongs to the frame but is ignored/);
+  assert.match(explainCell({...cell,fn:'COUNT',countStar:true,inputValue:null}),/counts this row as 1/);
+});
+test('cell inspection describes ranking context without implying aggregation', () => {
+  assert.match(explainCell({...cell,fn:'ROW_NUMBER'}),/ranking context, not an aggregate frame/);
+  assert.match(explainCell({...cell,fn:'RANK',input:2}),/same peer group/);
+  assert.match(explainCell({...cell,fn:'RANK',input:3}),/follows the current peer group/);
+});
 test('grid values distinguish input operands, COUNT units, order keys and results', () => {
   const sum=visualQuery('SELECT id, SUM(amount) OVER (ORDER BY id) AS total FROM sales')!;
   const row={__lab_argument:'123.4500',total:'200.0000',__lab_square_value:'475.0000',__lab_stair_value:'200.0000'};

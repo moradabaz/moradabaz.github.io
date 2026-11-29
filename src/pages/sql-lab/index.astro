@@ -87,8 +87,8 @@ import SqlEditor from '../../components/SqlEditor.astro';
       <p class="note" id="semantics"></p>
     </section>
 
-    <section class="matrix-section" aria-labelledby="matrix-title">
-      <h2 id="matrix-title">3. See every frame at once</h2>
+    <section class="matrix-section" aria-labelledby="demo-matrix-title">
+      <h2 id="demo-matrix-title">3. See every frame at once</h2>
       <div class="comparison">
         <figure><figcaption>Without ORDER BY · squares</figcaption><div class="frame-grid" id="square-grid" role="img" aria-label="Whole-partition membership matrix"></div></figure>
         <figure><figcaption>With ORDER BY · staircase (RANGE)</figcaption><div class="frame-grid" id="stair-grid" role="img" aria-label="Cumulative RANGE membership matrix"></div></figure>
@@ -319,6 +319,12 @@ import SqlEditor from '../../components/SqlEditor.astro';
 
 <style>
   .lab { padding-top: 3rem; padding-bottom: 4rem; }
+  @media(min-width: 1200px) {
+    .lab { max-width: 1800px; padding-top: 1rem; }
+    .lab > header { margin-bottom: .8rem; }
+    .lab > header h1 { font-size: 2rem; margin: .4rem 0; }
+    .lab > header .intro { margin-bottom: .5rem; }
+  }
   header, section { margin-bottom: 2.5rem; }
   h1 { margin: .8rem 0; }
   h2 { font-size: 1.25rem; }

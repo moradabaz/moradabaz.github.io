@@ -20,6 +20,7 @@ const relationships = `flowchart LR
 `;
 ---
 <section class="editor" aria-labelledby="editor-title">
+ <section class="workspace-panel query-panel" aria-labelledby="editor-title">
   <h2 id="editor-title">SQL lab · Event ticketing</h2>
   <p>Explore a synthetic application for buying tickets to events. Customers place orders for event sessions; order items contain ticket quantities and prices. Refunds, campaigns, browsing events and exchange rates complete the picture.</p>
   <details><summary>How the models relate</summary>
@@ -48,11 +49,16 @@ const relationships = `flowchart LR
   </div>
   <label class="output-limit"><input type="checkbox" id="output-limit" checked /> Limit output to 10 rows</label>
   <p class="note">Uncheck to display all rows returned by the SQL, without the previous 200-row cap. A LIMIT written in the SQL still applies. Output limits do not shorten partitions or frames; sample views and WHERE do change the input.</p>
+ </section>
+ <section class="workspace-panel results-panel" aria-labelledby="results-title">
+  <h3 id="results-title">Query results</h3>
   <p id="editor-status" role="status"></p>
   <div id="editor-results" class="scroll"></div>
   <p id="visual-fallback" role="status"></p>
+ </section>
   <section id="editor-visual" hidden>
-    <h3>Query animation</h3>
+   <section class="workspace-panel animation-panel" aria-labelledby="animation-title">
+    <h3 id="animation-title">Query animation</h3>
     <div class="actions"><button type="button" id="editor-prev" class="btn btn-secondary">← Previous</button><button type="button" id="editor-play" class="btn btn-primary">Play</button><button type="button" id="editor-next" class="btn btn-secondary">Next →</button></div>
     <p id="editor-step" aria-live="polite"></p>
     <p class="note">Select any result row or matrix row. Row-label buttons also work with the keyboard. Selecting a comparison matrix explains that reference frame; the actual SQL result stays unchanged. Manual selection pauses playback.</p>
@@ -60,25 +66,35 @@ const relationships = `flowchart LR
     <p id="column-context" class="note"></p>
     <p class="note">Input columns below follow SELECT, including aliases and selected expressions. The window-result column repeats the actual SQL result for each input row, including rows beyond the output limit. It does not change when you select a reference frame. “Source row” is a visual identifier, not an additional SQL column.</p>
     <div id="editor-input" class="scroll"></div>
-    <details id="full-row-details"><summary>Ver fila completa</summary><p class="note">All original columns of the selected source row. Unmarked columns are context, not value, partition or order inputs to this window.</p><div id="editor-full-row" class="scroll"></div></details>
-    <h3>Square, staircase and selected window</h3>
-    <div class="actions matrix-options" role="group" aria-label="Tipo de ventana">
-      <button id="matrix-square" type="button" class="btn btn-secondary" aria-pressed="false">Partición completa</button>
-      <button id="matrix-stair" type="button" class="btn btn-secondary" aria-pressed="false">Acumulado con ORDER BY</button>
-      <button id="matrix-actual" type="button" class="btn btn-secondary" aria-pressed="true">Ventana real</button>
+    <details id="full-row-details"><summary>View full row</summary><p class="note">All original columns of the selected source row. Unmarked columns are context, not value, partition or order inputs to this window.</p><div id="editor-full-row" class="scroll"></div></details>
+   </section>
+   <section class="workspace-panel matrix-panel" aria-labelledby="matrix-panel-title">
+    <h3 id="matrix-panel-title">Square, staircase and selected window</h3>
+    <div class="actions matrix-options" role="group" aria-label="Window view">
+      <button id="matrix-square" type="button" class="btn btn-secondary" aria-pressed="false">Whole partition</button>
+      <button id="matrix-stair" type="button" class="btn btn-secondary" aria-pressed="false">Cumulative ORDER BY</button>
+      <button id="matrix-actual" type="button" class="btn btn-secondary" aria-pressed="true">Actual window</button>
     </div>
     <p id="matrix-context"></p>
     <details class="grid-guide" id="grid-guide" open>
-      <summary>Cómo leer el grid y alcance de la animación</summary>
+      <summary>How to read the grid and animation scope</summary>
       <p class="note">Rows and columns use the same source-row numbers as the tables. Column headers show #row and its input value; row headers show #row and its window result for the selected view. Each cell repeats its column's input value. Blue cells are inside the frame; grey cells show values outside it and do not contribute. Long values are abbreviated visually; their full text is available in the header and cell tooltips.</p>
-      <p class="note">The full input partition remains visible even when only 10 output rows are displayed. NULL rows can belong to a frame even though SUM, AVG and COUNT(column) ignore their values. The first two options compare aggregate frames; choose Ventana real for the actual function and frame. Without a window ORDER BY, the first two options show identical membership.</p>
+      <p class="note">The full input partition remains visible even when only 10 output rows are displayed. NULL rows can belong to a frame even though SUM, AVG and COUNT(column) ignore their values. The first two options compare aggregate frames; choose Actual window for the actual function and frame. Without a window ORDER BY, the first two options show identical membership.</p>
       <p id="visual-status" role="status"></p>
       <p class="note">Visual scope: one standalone SUM, AVG, COUNT, ROW_NUMBER, RANK, LAG or LEAD window, with AS alias, on one table (optional WHERE, ORDER BY and LIMIT). Joins, CTEs, multiple windows and other SQL still execute, with results only. Visual partitions are limited to 60 rows. LAG/LEAD offsets must be non-negative integer literals. Ranking highlights show ranking context, not an aggregate frame.</p>
     </details>
     <p class="grid-value-key" id="grid-value-key"></p>
     <div class="window-matrices">
-      <figure><figcaption id="matrix-title">Selected function and frame · actual query</figcaption><p id="matrix-result"></p><div class="scroll"><div id="query-matrix" class="window-grid"></div></div></figure>
+      <figure><figcaption id="matrix-title">Selected function and frame · actual query</figcaption><p id="matrix-result"></p>
+       <aside class="cell-inspector" id="cell-inspector" aria-label="Cell inspection">
+        <strong>Cell inspection</strong>
+        <p id="cell-summary">Hover over a cell, or focus it and use the arrow keys.</p>
+        <p id="cell-reason" role="status">Input rows are highlighted in amber; output rows in purple. Hover previews a cell without changing your selected row and pauses playback.</p>
+       </aside>
+       <div class="scroll" id="matrix-viewport"><div id="query-matrix" class="window-grid"></div></div>
+      </figure>
     </div>
+   </section>
   </section>
 </section>
 
@@ -88,6 +104,7 @@ const relationships = `flowchart LR
   import { explainCalculation } from '../lib/sql-explanation';
   import { columnRoles, projectedInputs, type ColumnInfo } from '../lib/sql-projection';
   import { gridInputValue, gridResultValue, compactGridValue } from '../lib/sql-grid-values';
+  import { explainCell } from '../lib/sql-cell-inspection';
   const $ = (id: string) => document.getElementById(id)!;
   const editor = $('sql-editor') as HTMLTextAreaElement;
   const run = $('editor-run') as HTMLButtonElement;
@@ -107,6 +124,59 @@ const relationships = `flowchart LR
   type SelectionView = 'actual' | 'square' | 'stair';
   let selectionView: SelectionView = 'actual';
   let inspected: Record<string, any> | undefined;
+  let hoverKey = '';
+  let touchInspection = false;
+  let matrixIds: number[] = [];
+  function clearCellInspection() {
+    hoverKey = '';
+    touchInspection = false;
+    document.querySelectorAll('.inspect-input,.inspect-output,.inspect-cell').forEach(el => el.classList.remove('inspect-input','inspect-output','inspect-cell'));
+    $('cell-summary').textContent = 'Hover over a cell, or focus it and use the arrow keys.';
+    $('cell-reason').textContent = 'Input rows are highlighted in amber; output rows in purple. Hover previews a cell without changing your selected row and pauses playback.';
+  }
+  function inspectCell(cell: HTMLElement) {
+    if (!plan || !cell.classList.contains('window-cell')) return;
+    const output = Number(cell.dataset.matrixOutput), input = Number(cell.dataset.matrixInput);
+    const key = `${output}/${input}/${selectionView}`;
+    if (key === hoverKey) return;
+    const out = matrixRows.find(row => Number(row.__lab_current) === output);
+    const source = matrixRows.find(row => Number(row.__lab_current) === input);
+    if (!out || !source) return;
+    clearCellInspection(); hoverKey = key; stop();
+    document.querySelectorAll<HTMLElement>('#editor-input tbody tr').forEach(row => row.classList.toggle('inspect-input',Number(row.querySelector<HTMLElement>('[data-column="__source"]')?.textContent) === input));
+    document.querySelectorAll<HTMLElement>('#editor-results [data-result-source]').forEach(row => row.classList.toggle('inspect-output',Number(row.dataset.resultSource) === output));
+    document.querySelectorAll<HTMLElement>('#query-matrix [data-matrix-output]').forEach(el => el.classList.toggle('inspect-output',Number(el.dataset.matrixOutput) === output));
+    document.querySelectorAll<HTMLElement>('#query-matrix [data-matrix-input],#query-matrix [data-matrix-column]').forEach(el => el.classList.toggle('inspect-input',Number(el.dataset.matrixInput ?? el.dataset.matrixColumn) === input));
+    cell.classList.add('inspect-cell');
+    // Keep the inspected rows visible in their own panes without moving the
+    // page or the matrix under the pointer.
+    if (matchMedia('(min-width: 1200px)').matches) {
+      for (const [panelSelector,rowSelector] of [['.animation-panel','#editor-input .inspect-input'],['.results-panel','#editor-results .inspect-output']]) {
+        const panel = document.querySelector<HTMLElement>(panelSelector), row = document.querySelector<HTMLElement>(rowSelector);
+        if (!panel || !row) continue;
+        const bounds = panel.getBoundingClientRect(), rect = row.getBoundingClientRect();
+        if (rect.top < bounds.top + 64) panel.scrollTop -= bounds.top + 64 - rect.top;
+        else if (rect.bottom > bounds.bottom - 8) panel.scrollTop += rect.bottom - bounds.bottom + 8;
+      }
+    }
+    const ids = Array.from(out.__lab_partition as Iterable<any>, item => Number(item.id));
+    const members = Array.from(membership(out) ?? [], Number);
+    const included = members.includes(input);
+    const outside = !data.some(row => Number(row.__lab_current) === output);
+    $('cell-summary').textContent = `Input #${input} (${gridInputValue(plan,source)}) → output #${output}: ${included ? 'included' : 'excluded'}. ${selectionView === 'actual' ? 'SQL result' : 'Reference result'}: ${gridResultValue(plan,out,selectionView)}.${outside ? ' This output row is outside the displayed SQL results.' : ''}`;
+    $('cell-reason').textContent = explainCell({output,input,ids,members,peers:Array.from(out.__lab_peers ?? [],Number),fn:plan.fn,view:selectionView,ordered:plan.ordered,frameKind:plan.frameKind,frameClause:plan.frameClause,offset:plan.offset,countStar:plan.countStar,inputValue:source.__lab_argument,inputKey:String(source.__lab_order_values ?? '[]'),outputKey:String(out.__lab_order_values ?? '[]')});
+  }
+  function sizeMatrix() {
+    const grid = $('query-matrix');
+    const count = Number(grid.dataset.inputCount), base = Number(grid.dataset.baseSize);
+    if (!count || !base) return;
+    const available = $('matrix-viewport').clientWidth;
+    const size = Math.max(base,Math.min(144,Math.floor((available - 160 - count * 2) / count)));
+    grid.style.gridTemplateColumns = `10rem repeat(${count}, ${size}px)`;
+    grid.style.minWidth = `${160 + count * size + count * 2}px`; grid.style.width = 'max-content';
+  }
+  let viewportWidth = 0;
+  new ResizeObserver(entries => { const width = Math.round(entries[0].contentRect.width); if (width !== viewportWidth) { viewportWidth = width; sizeMatrix(); } }).observe($('matrix-viewport'));
   const selectedRow = () => inspected ?? data[index];
   function selectRow(source: number, view: SelectionView) {
     if (!plan || !Number.isSafeInteger(source)) return;
@@ -193,6 +263,7 @@ const relationships = `flowchart LR
   }
   function draw() {
     if (!data.length || !plan) return;
+    clearCellInspection();
     const row = selectedRow();
     const partition = Array.from(row.__lab_partition as Iterable<any>).map(item => {
       const record = JSON.parse(item.data); delete record.__lab_id;
@@ -219,7 +290,7 @@ const relationships = `flowchart LR
       const names = plan!.roles[role].filter(ref => columns.some(c => c.toLowerCase() === ref.toLowerCase()));
       return names.length ? names.map(name => {
         const selected = projected.columns.some(c => c.refs?.some(ref => ref.toLowerCase() === name.toLowerCase()));
-        return `${name}${selected ? '' : ' (not selected; see Ver fila completa)'}`;
+        return `${name}${selected ? '' : ' (not selected; see View full row)'}`;
       }).join(', ') : 'none';
     };
     $('column-context').textContent = `Value expression: ${plan.countStar ? 'COUNT(*) counts rows, not a value column' : plan.argument ?? `not used by ${plan.fn}`}. Value columns: ${describe('value')}. Partition: ${describe('partition')}. Window order: ${describe('order')}. ${!projected.columns.length ? 'No input columns are projected by this SELECT.' : ''}`;
@@ -274,10 +345,11 @@ const relationships = `flowchart LR
           const rows = new Map(matrixRows.map(row => [Number(row.__lab_current), row]));
           const inputs = new Map(ids.map(source => [source,gridInputValue(plan!,rows.get(source)!)]));
           const longest = Math.max(...Array.from(inputs.values(), value => Math.min(value.length,40)), ...matrixRows.map(row => Math.min(gridResultValue(plan!,row,selectionView).length,40)));
-          const cellSize = longest > 12 ? 112 : longest > 5 ? 80 : 56;
-          grid.style.gridTemplateColumns = `8rem repeat(${ids.length}, ${cellSize}px)`; grid.style.minWidth = `${128 + ids.length * cellSize}px`; grid.style.width = 'max-content';
+          matrixIds = ids;
+          grid.dataset.inputCount = String(ids.length); grid.dataset.baseSize = String(longest > 12 ? 128 : longest > 5 ? 104 : 80);
+          sizeMatrix();
           grid.setAttribute('role','group'); grid.setAttribute('aria-label', `${ids.length} by ${ids.length} input membership matrix. Select an output row using its label.`);
-          const corner = document.createElement('span'); corner.className = 'matrix-axis-label'; corner.textContent = 'Resultado ↓ / Valor de entrada →'; grid.append(corner);
+          const corner = document.createElement('span'); corner.className = 'matrix-axis-label'; corner.textContent = 'Output result ↓ / Input value →'; grid.append(corner);
           function labelValue(label: HTMLElement, source: number, value: string) {
             label.classList.add('matrix-axis-label');
             const id = document.createElement('span'), number = document.createElement('span');
@@ -297,6 +369,8 @@ const relationships = `flowchart LR
               cell.dataset.matrixOutput = String(source); cell.dataset.matrixInput = String(input);
               cell.textContent = compactGridValue(inputs.get(input)!);
               cell.title = `Output #${source}, input #${input}, value ${inputs.get(input)}: ${members.has(input) ? 'included' : 'excluded (not used)'}`;
+              cell.setAttribute('role','button'); cell.tabIndex = source === ids[0] && input === ids[0] ? 0 : -1;
+              cell.setAttribute('aria-label',cell.title + '. Use arrow keys to inspect; Enter selects the output row.');
               grid.append(cell);
             });
           });
@@ -305,7 +379,7 @@ const relationships = `flowchart LR
     current = Number(selectedRow().__lab_current);
     $('matrix-context').textContent = `Full partition: ${ids.length} input rows. Following source row #${current}; blue cells belong to that frame. ${plan.ordered ? 'The staircase follows the selected window order, including ties.' : 'Choose a window ORDER BY in the blocks to reveal a staircase.'}`;
     $('matrix-title').textContent = selectionView === 'square' ? 'Whole partition · no window ORDER BY' : selectionView === 'stair' ? 'Cumulative RANGE · window ORDER BY' : 'Selected function and frame · actual query';
-    $('matrix-result').textContent = selectionView === 'actual' ? `${plan.fn} = ${display(selected[plan.resultColumn])} · ${inspected ? 'inspected outside the output limit' : 'same result as the output table'}` : plan.aggregate ? `${plan.fn} = ${display(selectionView === 'square' ? selected.__lab_square_value : selected.__lab_stair_value)} · reference frame, not the SQL output` : 'Aggregate frame comparison only; choose Ventana real for the function result';
+    $('matrix-result').textContent = selectionView === 'actual' ? `${plan.fn} = ${display(selected[plan.resultColumn])} · ${inspected ? 'inspected outside the output limit' : 'same result as the output table'}` : plan.aggregate ? `${plan.fn} = ${display(selectionView === 'square' ? selected.__lab_square_value : selected.__lab_stair_value)} · reference frame, not the SQL output` : 'Aggregate frame comparison only; choose Actual window for the function result';
     $('grid-value-key').textContent = plan.countStar ? 'Cell values: 1 per input row for COUNT(*). Row labels: the count for that output row.' : plan.argument !== null ? `Cell values: ${plan.argument}, evaluated by DuckDB. Row labels: ${plan.fn} result for the selected view. Grey values are excluded from that row’s frame.` : `Cell values: the evaluated window ORDER BY keys${plan.ordered ? '' : ' (no order selected: each cell represents a row)'}. Row labels: ${selectionView === 'actual' ? plan.fn + ' result' : '— because this is only an aggregate-frame reference'}.`;
     for (const view of ['actual','square','stair']) $(`matrix-${view}`).setAttribute('aria-pressed',String(selectionView === view));
     document.querySelectorAll<HTMLElement>('[data-matrix-output]').forEach(cell => {
@@ -316,6 +390,7 @@ const relationships = `flowchart LR
     explainSelection();
   }
   function invalidate() {
+    clearCellInspection(); matrixIds = [];
     version++; stop(); data = []; plan = null;
     inspected = undefined; selectionView = 'actual'; $('row-calculation').textContent = '';
     outputColumns = []; projectedColumnInfo = [];
@@ -385,8 +460,33 @@ const relationships = `flowchart LR
   });
     $('query-matrix').addEventListener('click', event => {
       const cell = (event.target as HTMLElement).closest<HTMLElement>('[data-matrix-output]');
-      if (cell) selectRow(Number(cell.dataset.matrixOutput), selectionView);
+      if (cell) {
+        selectRow(Number(cell.dataset.matrixOutput), selectionView);
+        if (cell.classList.contains('window-cell')) { inspectCell(cell); touchInspection = (event as PointerEvent).pointerType === 'touch'; }
+      }
     });
+  $('query-matrix').addEventListener('pointermove', event => {
+    if (event.pointerType === 'touch') return;
+    const cell = (event.target as HTMLElement).closest<HTMLElement>('.window-cell');
+    if (cell) inspectCell(cell); else clearCellInspection();
+  });
+  $('query-matrix').addEventListener('pointerleave', event => { if (!touchInspection && !(event.relatedTarget as HTMLElement | null)?.closest('#cell-inspector')) clearCellInspection(); });
+  $('cell-inspector').addEventListener('pointerleave', event => { if (!touchInspection && !(event.relatedTarget as HTMLElement | null)?.closest('#query-matrix')) clearCellInspection(); });
+  $('query-matrix').addEventListener('focusin', event => { const cell = (event.target as HTMLElement).closest<HTMLElement>('.window-cell'); if (cell) inspectCell(cell); });
+  $('query-matrix').addEventListener('focusout', event => { if (!touchInspection && !(event.relatedTarget as HTMLElement | null)?.closest('.window-cell,#cell-inspector')) clearCellInspection(); });
+  $('query-matrix').addEventListener('keydown', event => {
+    const cell = (event.target as HTMLElement).closest<HTMLElement>('.window-cell');
+    if (!cell) return;
+    if (event.key === 'Escape') { event.preventDefault(); clearCellInspection(); return; }
+    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); cell.click(); return; }
+    const offsets: Record<string, [number,number]> = {ArrowUp:[-1,0],ArrowDown:[1,0],ArrowLeft:[0,-1],ArrowRight:[0,1]};
+    const delta = offsets[event.key]; if (!delta) return;
+    event.preventDefault();
+    const row = matrixIds.indexOf(Number(cell.dataset.matrixOutput)), column = matrixIds.indexOf(Number(cell.dataset.matrixInput));
+    const output = matrixIds[Math.max(0,Math.min(matrixIds.length-1,row+delta[0]))], input = matrixIds[Math.max(0,Math.min(matrixIds.length-1,column+delta[1]))];
+    const next = $('query-matrix').querySelector<HTMLElement>(`.window-cell[data-matrix-output="${output}"][data-matrix-input="${input}"]`);
+    if (next) { cell.tabIndex = -1; next.tabIndex = 0; next.focus(); }
+  });
   for (const view of ['actual','square','stair'] as const) {
     $(`matrix-${view}`).addEventListener('click', () => {
       if (selectedRow()) selectRow(Number(selectedRow().__lab_current), view);
@@ -451,6 +551,7 @@ const relationships = `flowchart LR
 
 <style>
   .editor { margin-bottom: 2rem; }
+  .workspace-panel { min-width: 0; padding: 1.25rem; margin-bottom: 1.25rem; border: 1px solid var(--border-color); border-radius: var(--radius-md); background: var(--bg-card); }
   h2, h3, p, details { margin-bottom: 1rem; }
   label { display: block; margin: 1rem 0 .4rem; }
   select, textarea { width: 100%; padding: .8rem; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: var(--bg-card); color: var(--text-main); font: inherit; }
@@ -469,7 +570,7 @@ const relationships = `flowchart LR
   .window-matrices { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; min-width: 0; }
   .window-matrices figure { min-width: 0; }
   figcaption { font-weight: 600; margin-bottom: .5rem; }
-  .window-grid { display: grid; gap: 2px; font-size: .8rem; font-variant-numeric: tabular-nums; }
+  .window-grid { display: grid; gap: 2px; font-size: .95rem; font-variant-numeric: tabular-nums; }
   .window-grid :global(span) { display: flex; justify-content: center; align-items: center; }
   .window-grid :global(.window-cell) { aspect-ratio: 1; background: var(--bg-subtle); color: var(--text-dim); padding: .25rem; overflow-wrap: anywhere; text-align: center; line-height: 1.25; transition: background-color .3s; }
   .window-grid :global(.member) { background: #bae6fd; color: var(--text-main); font-weight: 600; }
@@ -477,7 +578,16 @@ const relationships = `flowchart LR
   .window-grid :global(.scanning.member) { background: #0284c7; color: #fff; }
   .window-grid :global(.matrix-axis-label) { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .25rem; min-width: 0; padding: .3rem; text-align: center; overflow-wrap: anywhere; }
   .window-grid :global(.matrix-source) { color: var(--text-muted); font-weight: 400; }
-  .window-grid :global(.matrix-axis-value) { color: var(--text-main); font-weight: 600; max-width: 100%; }
+  .window-grid :global(.matrix-axis-value) { color: var(--text-main); font-weight: 600; max-width: 100%; font-size: 1rem; }
+  .cell-inspector { position: sticky; top: 4.5rem; z-index: 5; height: 11rem; overflow-y: auto; padding: .8rem 1rem; margin: 1rem 0; background: var(--bg-card); border: 1px solid var(--border-color); border-left: 4px solid var(--accent-blue); border-radius: 8px; overflow-wrap: anywhere; box-shadow: var(--shadow-sm); }
+  .cell-inspector p { font-size: .9rem; margin: .4rem 0 0; }
+  #editor-input :global(.inspect-input > td) { background: #fef3c7; }
+  #editor-results :global(.inspect-output > td) { background: #ede9fe; }
+  .window-grid :global(.inspect-output) { outline: 2px solid #7c3aed; outline-offset: -2px; }
+  .window-grid :global(.inspect-input) { box-shadow: inset 3px 0 #d97706, inset -3px 0 #d97706; }
+  .window-grid :global(.inspect-cell) { outline: 4px solid var(--text-main); outline-offset: -4px; }
+  .window-grid :global(.window-cell:focus-visible) { outline: 4px solid var(--text-main); outline-offset: -4px; }
+  .window-grid :global([data-matrix-output]) { scroll-margin-block-start: 16rem; scroll-margin-block-end: 1rem; }
   .grid-guide { margin: 1rem 0; padding: 1rem; background: var(--bg-subtle); border-radius: 8px; }
   .grid-guide summary { cursor: pointer; font-weight: 600; }
   .grid-guide p:first-of-type { margin-top: .8rem; }
@@ -497,5 +607,19 @@ const relationships = `flowchart LR
   .scroll :global(.window-column) { font-weight: 600; }
   #schema-list :global(p) { overflow-wrap: anywhere; font-size: .9rem; }
   button:disabled { opacity: .5; }
+  @media(min-width: 1200px) {
+    .editor { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); grid-template-areas: 'query results' 'visual visual'; gap: 1rem; }
+    #editor-visual { grid-area: visual; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); grid-template-areas: 'animation matrix'; gap: 1rem; min-width: 0; margin-top: 0; }
+    #editor-visual[hidden] { display: none; }
+    .query-panel { grid-area: query; }
+    .results-panel { grid-area: results; }
+    .animation-panel { grid-area: animation; }
+    .matrix-panel { grid-area: matrix; }
+    .workspace-panel { height: clamp(320px, calc((100dvh - 20rem) / 2), 600px); overflow: auto; margin: 0; scrollbar-gutter: stable; }
+    .workspace-panel > h2, .workspace-panel > h3 { position: sticky; top: 0; z-index: 8; padding: .5rem 0; background: var(--bg-card); border-bottom: 1px solid var(--border-color); }
+    .cell-inspector { top: 3.2rem; height: 8rem; }
+    .window-grid :global([data-matrix-output]) { scroll-margin-block-start: 13rem; }
+  }
+  @media(max-width: 600px) { .workspace-panel { padding: .8rem; } }
   @media(prefers-reduced-motion: reduce) { .scroll :global(tr), .window-grid :global(.window-cell) { transition: none; } }
 </style>

@@ -24,7 +24,7 @@ function references(items: Token[]): string[] {
     return item.text.startsWith('"') || !keywords.has(item.text.toUpperCase());
   }).map(item => item.text.replace(/^"|"$/g, '').replaceAll('""','"')))];
 }
-export type VisualQuery = { sql: string; matrixSql: string; checkSql: string; fn: string; resultColumn: string; offset: number; ordered: boolean; aggregate: boolean; argument: string | null; countStar: boolean; projections: Projection[]; roles: {value: string[]; partition: string[]; order: string[]} };
+export type VisualQuery = { sql: string; matrixSql: string; checkSql: string; fn: string; resultColumn: string; offset: number; ordered: boolean; aggregate: boolean; argument: string | null; countStar: boolean; frameKind: 'partition' | 'rows' | 'range'; frameClause: string; projections: Projection[]; roles: {value: string[]; partition: string[]; order: string[]} };
 export function visualQuery(source: string): VisualQuery | null {
   const sql = source.trim().replace(/;+\s*$/, '');
   const ts = tokens(sql), upper = (i: number) => ts[i]?.text.toUpperCase();
@@ -113,5 +113,7 @@ export function visualQuery(source: string): VisualQuery | null {
   const end = ts.find(t => t.start > ts[from].start && t.depth === 0 && ['ORDER','LIMIT'].includes(t.text.toUpperCase()))?.start ?? sql.length;
   const checkSql = `SELECT max(__lab_size) AS max_size FROM (SELECT count(*) OVER (${partition}) AS __lab_size ${sql.slice(ts[from].start, end)})`;
   const matrixSql = prefix + sql.slice(ts[tableEnd - 1].end, end);
-  return { sql: instrumented, matrixSql, checkSql, fn, resultColumn: ts[close + 2].text.replace(/^"|"$/g, '').replaceAll('""', '"'), offset, ordered: !!orderStart, aggregate, argument, countStar, projections, roles };
+  const frameKind = frameStart?.text.toUpperCase() === 'ROWS' ? 'rows' : frameStart || orderStart ? 'range' : 'partition';
+  const frameClause = frameStart ? sql.slice(frameStart.start, ts[close].start).trim() : orderStart ? 'RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW (default)' : 'Whole partition (default)';
+  return { sql: instrumented, matrixSql, checkSql, fn, resultColumn: ts[close + 2].text.replace(/^"|"$/g, '').replaceAll('""', '"'), offset, ordered: !!orderStart, aggregate, argument, countStar, frameKind, frameClause, projections, roles };
 }
