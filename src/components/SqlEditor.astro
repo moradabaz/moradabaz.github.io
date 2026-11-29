@@ -48,6 +48,7 @@ const relationships = `flowchart LR
     <option value="RANK">RANK · rank with ties and gaps</option>
     <option value="LAG">LAG · read a preceding row</option>
     <option value="LEAD">LEAD · read a following row</option>
+    <option value="DAILY_AVG">Daily orders · 7-day average with CTEs</option>
   </select>
   <p id="example-help"></p>
   <label for="sql-editor">SQL query</label>
@@ -75,7 +76,7 @@ const relationships = `flowchart LR
     <p class="note">Select any result row or matrix row. Row-label buttons also work with the keyboard. Selecting a comparison matrix explains that reference frame; the actual SQL result stays unchanged. Manual selection pauses playback.</p>
     <div class="calculation" aria-live="polite" aria-atomic="true"><h4>Selected row calculation</h4><p id="row-calculation"></p></div>
     <p id="column-context" class="note"></p>
-    <p class="note">Input columns below follow SELECT, including aliases and selected expressions. The window-result column repeats the actual SQL result for each input row, including rows beyond the output limit. It does not change when you select a reference frame. “Source row” is a visual identifier, not an additional SQL column.</p>
+    <p class="note">Input columns below follow the final SELECT, including aliases and selected expressions. The input table follows the grid page. Window values use the complete input, including rows outside the grid page and output limit. “Source row” identifies a row entering the final window, not an additional SQL column.</p>
     <div id="editor-input" class="scroll"></div>
     <details id="full-row-details"><summary>View full row</summary><p class="note">All original columns of the selected source row. Unmarked columns are context, not value, partition or order inputs to this window.</p><div id="editor-full-row" class="scroll"></div></details>
    </section>
@@ -90,10 +91,15 @@ const relationships = `flowchart LR
     <details class="grid-guide" id="grid-guide" open>
       <summary>How to read the grid and animation scope</summary>
       <p class="note">Rows and columns use the same source-row numbers as the tables. Column headers show #row and its input value; row headers show #row and its window result for the selected view. Each cell repeats its column's input value. Blue cells are inside the frame; grey cells show values outside it and do not contribute. Long values are abbreviated visually; their full text is available in the header and cell tooltips.</p>
-      <p class="note">The full input partition remains visible even when only 10 output rows are displayed. NULL rows can belong to a frame even though SUM, AVG and COUNT(column) ignore their values. The first two options compare aggregate frames; choose Actual window for the actual function and frame. Without a window ORDER BY, the first two options show identical membership.</p>
+      <p class="note">The grid shows up to 12 input and output positions at a time. Page controls change the display, never the window input or its calculations. Blue cells show visible frame members; the context reports members outside this page. NULL rows can belong to a frame even though SUM, AVG and COUNT(column) ignore their values. The first two options compare aggregate frames; choose Actual window for the actual function and frame.</p>
       <p id="visual-status" role="status"></p>
-      <p class="note">Visual scope: one standalone SUM, AVG, COUNT, ROW_NUMBER, RANK, LAG or LEAD window, with AS alias, on one table (optional WHERE, ORDER BY and LIMIT). Joins, CTEs, multiple windows and other SQL still execute, with results only. Visual partitions are limited to 60 rows. LAG/LEAD offsets must be non-negative integer literals. Ranking highlights show ranking context, not an aggregate frame.</p>
+      <p class="note">Visual scope: one standalone SUM, AVG, COUNT, ROW_NUMBER, RANK, LAG or LEAD window, with AS alias, in the final SELECT on one relation (optional WHERE, ORDER BY and LIMIT). Upstream CTEs may contain joins, aggregation, QUALIFY and their own windows: the grid explains only the final window, using its complete input relation. Joins or multiple windows in the final SELECT still show results only. Visual partitions support up to 1,000 rows. LAG/LEAD offsets must be non-negative integer literals. Ranking highlights show ranking context, not an aggregate frame.</p>
     </details>
+    <div id="grid-pagination" class="actions" role="group" aria-label="Grid page" hidden>
+      <button type="button" id="grid-previous" class="btn btn-secondary">← Previous grid page</button>
+      <span id="grid-page-info" role="status"></span>
+      <button type="button" id="grid-next" class="btn btn-secondary">Next grid page →</button>
+    </div>
     <p class="grid-value-key" id="grid-value-key"></p>
     <div class="window-matrices">
       <figure><figcaption id="matrix-title">Selected function and frame · actual query</figcaption><p id="matrix-result"></p>
@@ -117,6 +123,8 @@ const relationships = `flowchart LR
   import { gridInputValue, gridResultValue, compactGridValue } from '../lib/sql-grid-values';
   import { explainCell } from '../lib/sql-cell-inspection';
   import { highlightSql } from '../lib/sql-highlighting';
+  import { gridPage, MAX_VISUAL_PARTITION } from '../lib/sql-grid-page';
+  import { dailyOrders7dSql } from '../lib/sql-examples';
   const $ = (id: string) => document.getElementById(id)!;
   const workspace = document.querySelector<HTMLElement>('.editor')!;
   const dividers = [...workspace.querySelectorAll<HTMLElement>('.workspace-divider')];
@@ -301,6 +309,7 @@ const relationships = `flowchart LR
   const engine = () => import('../lib/sql-duckdb');
   function stop() { clearInterval(timer); timer = undefined; $('editor-play').textContent = 'Play'; }
   function example(fn: string) {
+    if (fn === 'DAILY_AVG') return dailyOrders7dSql;
     const args = fn === 'COUNT' ? '*' : ['ROW_NUMBER', 'RANK'].includes(fn) ? '' : fn === 'LAG' || fn === 'LEAD' ? 'capacity, 1' : 'capacity';
     const frame = ['SUM','AVG','COUNT'].includes(fn) ? '\n    ROWS BETWEEN 1 PRECEDING AND CURRENT ROW' : '';
     return `SELECT session_id, event_id, capacity,\n  ${fn}(${args}) OVER (\n    PARTITION BY event_id\n    ORDER BY session_ts_utc, session_id${frame}\n  ) AS window_value\nFROM event_sessions\nWHERE event_id IN (1, 2)\nORDER BY event_id, session_ts_utc, session_id;`;
@@ -361,10 +370,11 @@ const relationships = `flowchart LR
     });
     const members = new Set(Array.from((membership(row) ?? []) as Iterable<any>, Number));
     const current = Number(row.__lab_current);
+    const page = gridPage(partition.map(item => item.__source), current);
     const role = ['LAG','LEAD'].includes(plan.fn) ? `reads the row ${plan.offset} position(s) ${plan.fn === 'LAG' ? 'before' : 'after'} it` : ['RANK','ROW_NUMBER'].includes(plan.fn) ? 'uses the highlighted ranking context' : 'aggregates the highlighted frame';
-    $('editor-step').textContent = `${inspected ? `Source #${current} (outside displayed output)` : `Output ${index + 1}/${data.length}, source #${current}`}: ${plan.fn} ${role}. Actual query result: ${display(row[plan.resultColumn])}. ${selectionView === 'actual' ? 'Actual query' : selectionView === 'square' ? 'Whole-partition reference' : 'Cumulative RANGE reference'}: ${members.size} highlighted input row(s).`;
+    $('editor-step').textContent = `${inspected ? `Source #${current} (outside displayed output)` : `Output ${index + 1}/${data.length}, source #${current}`}: ${plan.fn} ${role}. Actual query result: ${display(row[plan.resultColumn])}. ${selectionView === 'actual' ? 'Actual query' : selectionView === 'square' ? 'Whole-partition reference' : 'Cumulative RANGE reference'}: ${members.size} frame member(s); ${page.ids.filter(id => members.has(id)).length} shown on this page.`;
     const columns = ['__source', ...Object.keys(partition[0] ?? {}).filter(key => key !== '__source')];
-    const inputs = Array.from(row.__lab_partition as Iterable<any>).map(item => {
+    const inputs = Array.from(row.__lab_partition as Iterable<any>).filter(item => page.ids.includes(Number(item.id))).map(item => {
       const full = JSON.parse(item.data); delete full.__lab_id;
       return {source:Number(item.id),full,projected:JSON.parse(item.projected)};
     });
@@ -397,24 +407,27 @@ const relationships = `flowchart LR
   }
   async function drawMatrices(partition: Record<string, any>[], current: number) {
     if (!plan) return;
-    const ids = partition.map(item => Number(item.__source));
-    const key = ids.join(',');
+    const allIds = partition.map(item => Number(item.__source));
+    const key = allIds.join(',');
     if (key !== matrixKey) {
       const request = ++matrixRequest, query = version;
       matrixKey = key; matrixRows = []; renderedMatrixView = '';
       $('query-matrix').replaceChildren(); $('matrix-result').textContent = '';
-      $('matrix-context').textContent = 'Loading the full input partition…';
+      $('matrix-context').textContent = 'Calculating frames over the complete input partition…';
       const activePlan = plan;
+      const partitionPayload = selectedRow().__lab_partition;
       if (!matrixCache.has(key)) matrixCache.set(key, (async () => {
-        const result = await (await engine()).editorQuery(`SELECT * FROM (${activePlan.matrixSql}) AS matrix_input WHERE __lab_current IN (${ids.join(',')})`, null);
-        if (result.rows.length !== ids.length || new Set(result.rows.map(row => Number(row.__lab_current))).size !== ids.length) throw new Error('Input row identities changed. Matrix hidden to avoid inconsistent frames.');
-        return result.rows;
+        // The outer filter chooses a partition AFTER window evaluation. Exclude
+        // its repeated JSON payload and share the already fetched input once.
+        const result = await (await engine()).editorQuery(`SELECT * EXCLUDE (__lab_partition) FROM (${activePlan.matrixSql}) AS matrix_input WHERE __lab_current IN (${allIds.join(',')})`, null);
+        if (result.rows.length !== allIds.length || new Set(result.rows.map(row => Number(row.__lab_current))).size !== allIds.length) throw new Error('Input row identities changed. Matrix hidden to avoid inconsistent frames.');
+        return result.rows.map(row => ({...row,__lab_partition:partitionPayload}));
       })());
       try {
         const full = await matrixCache.get(key)!;
         if (query !== version || request !== matrixRequest) return;
         // Check every displayed output of this partition against the matrix query.
-        for (const output of data.filter(item => ids.includes(Number(item.__lab_current)))) {
+        for (const output of data.filter(item => allIds.includes(Number(item.__lab_current)))) {
           const match = full.find(item => Number(item.__lab_current) === Number(output.__lab_current));
           if (!match || display(match[activePlan.resultColumn]) !== display(output[activePlan.resultColumn]) || display(Array.from(match.__lab_members ?? [], Number)) !== display(Array.from(output.__lab_members ?? [], Number))) throw new Error('Matrix and result disagree. Add unique ordering columns.');
         }
@@ -427,14 +440,18 @@ const relationships = `flowchart LR
         return;
       }
     }
+    const page = gridPage(allIds, Number(selectedRow()?.__lab_current)), ids = page.ids;
     const selected = matrixRows.find(row => Number(row.__lab_current) === Number(selectedRow()?.__lab_current));
     if (!selected || !plan) return;
-    if (renderedMatrixView !== selectionView) {
+    const renderedPage = `${selectionView}/${ids.join(',')}`;
+    if (renderedMatrixView !== renderedPage) {
           const grid = $('query-matrix'); grid.replaceChildren();
           const membership = selectionView === 'square' ? '__lab_square' : selectionView === 'stair' ? '__lab_stair' : '__lab_members';
           const rows = new Map(matrixRows.map(row => [Number(row.__lab_current), row]));
           const inputs = new Map(ids.map(source => [source,gridInputValue(plan!,rows.get(source)!)]));
-          const longest = Math.max(...Array.from(inputs.values(), value => Math.min(value.length,40)), ...matrixRows.map(row => Math.min(gridResultValue(plan!,row,selectionView).length,40)));
+          // Row results have their own axis track; long AVG decimals must not
+          // widen every input cell and force an otherwise fitting page to scroll.
+          const longest = Math.max(...Array.from(inputs.values(), value => Math.min(value.length,40)));
           matrixIds = ids;
           grid.dataset.inputCount = String(ids.length); grid.dataset.baseSize = String(longest > 12 ? 128 : longest > 5 ? 104 : 80);
           sizeMatrix();
@@ -464,10 +481,16 @@ const relationships = `flowchart LR
               grid.append(cell);
             });
           });
-          renderedMatrixView = selectionView;
+          renderedMatrixView = renderedPage;
     }
     current = Number(selectedRow().__lab_current);
-    $('matrix-context').textContent = `Full partition: ${ids.length} input rows. Following source row #${current}; blue cells belong to that frame. ${plan.ordered ? 'The staircase follows the selected window order, including ties.' : 'Choose a window ORDER BY in the blocks to reveal a staircase.'}`;
+    const selectedMembers = Array.from(membership(selected) ?? [], Number);
+    const outside = selectedMembers.filter(id => !ids.includes(id)).length;
+    $('matrix-context').textContent = `Window input: ${plan.inputRelation}${plan.cteInput ? ' (after all upstream CTEs)' : ''}. Full partition: ${allIds.length} rows. Showing positions ${page.start + 1}–${page.start + ids.length}. Source #${current}: ${selectedMembers.length} frame member(s), ${outside} outside this grid page. All members contribute to DuckDB’s result, including those not drawn. ${plan.ordered ? 'The staircase follows the window order, including ties; Actual window follows the query’s frame.' : 'Without a window ORDER BY, the reference frames have identical membership.'}`;
+    $('grid-pagination').hidden = allIds.length <= ids.length;
+    $('grid-page-info').textContent = `Positions ${page.start + 1}–${page.start + ids.length} of ${allIds.length}`;
+    ($('grid-previous') as HTMLButtonElement).disabled = page.previous === undefined;
+    ($('grid-next') as HTMLButtonElement).disabled = page.next === undefined;
     $('matrix-title').textContent = selectionView === 'square' ? 'Whole partition · no window ORDER BY' : selectionView === 'stair' ? 'Cumulative RANGE · window ORDER BY' : 'Selected function and frame · actual query';
     $('matrix-result').textContent = selectionView === 'actual' ? `${plan.fn} = ${display(selected[plan.resultColumn])} · ${inspected ? 'inspected outside the output limit' : 'same result as the output table'}` : plan.aggregate ? `${plan.fn} = ${display(selectionView === 'square' ? selected.__lab_square_value : selected.__lab_stair_value)} · reference frame, not the SQL output` : 'Aggregate frame comparison only; choose Actual window for the function result';
     $('grid-value-key').textContent = plan.countStar ? 'Cell values: 1 per input row for COUNT(*). Row labels: the count for that output row.' : plan.argument !== null ? `Cell values: ${plan.argument}, evaluated by DuckDB. Row labels: ${plan.fn} result for the selected view. Grey values are excluded from that row’s frame.` : `Cell values: the evaluated window ORDER BY keys${plan.ordered ? '' : ' (no order selected: each cell represents a row)'}. Row labels: ${selectionView === 'actual' ? plan.fn + ' result' : '— because this is only an aggregate-frame reference'}.`;
@@ -514,7 +537,7 @@ const relationships = `flowchart LR
         // quadratic metadata merely to discover it cannot be animated.
         const size = await db.editorQuery(plan.checkSql);
         if (request !== version) return;
-        if (Number(size.rows[0]?.max_size ?? 0) > 60) throw new Error('A partition exceeds 60 rows. Narrow the input with WHERE (LIMIT only limits output).');
+        if (Number(size.rows[0]?.max_size ?? 0) > MAX_VISUAL_PARTITION) throw new Error(`A partition exceeds ${MAX_VISUAL_PARTITION.toLocaleString('en-US')} rows. Results remain unchanged; narrow the window input explicitly to visualize it (LIMIT only limits output).`);
         const visual = await db.editorQuery(plan.sql, outputLimit);
         if (request !== version) return;
         // Verify instrumentation did not change any original output values or order.
@@ -522,7 +545,7 @@ const relationships = `flowchart LR
         if (!matched) throw new Error('Row order or values changed during visual inspection. Add a unique ORDER BY tie-breaker.');
         data = visual.rows;
         if (!data.length) { $('visual-status').textContent = 'No rows to animate.'; return; }
-        if (data.some(row => row.__lab_partition.length > 60)) throw new Error('A partition exceeds 60 rows. Narrow the input with WHERE (LIMIT only limits output).');
+        if (data.some(row => row.__lab_partition.length > MAX_VISUAL_PARTITION)) throw new Error('Input partition exceeds the visualization safety limit.');
         index = 0; $('editor-visual').hidden = false;
         outputColumns = actual.columns;
         draw();
@@ -542,8 +565,9 @@ const relationships = `flowchart LR
   editor.value = example('SUM');
   editor.addEventListener('input', invalidate);
   editor.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); void execute(); } });
-  $('example-help').textContent = windowDescriptions[examples.value];
-  examples.addEventListener('change', () => { $('example-help').textContent = windowDescriptions[examples.value]; editor.value = example(examples.value); void execute(); });
+  const exampleHelp = () => examples.value === 'DAILY_AVG' ? 'Deduplicate orders, count paid orders per day, fill missing calendar days with zero, then average the current day and preceding six calendar days. The grid uses daily as its input; paging never changes the average.' : windowDescriptions[examples.value];
+  $('example-help').textContent = exampleHelp();
+  examples.addEventListener('change', () => { $('example-help').textContent = exampleHelp(); editor.value = example(examples.value); void execute(); });
   run.addEventListener('click', () => { void execute(); });
   $('editor-results').addEventListener('click', event => {
     const row = (event.target as HTMLElement).closest<HTMLElement>('[data-result-source]');
@@ -581,6 +605,15 @@ const relationships = `flowchart LR
   for (const view of ['actual','square','stair'] as const) {
     $(`matrix-${view}`).addEventListener('click', () => {
       if (selectedRow()) selectRow(Number(selectedRow().__lab_current), view);
+    });
+  }
+  for (const direction of ['previous','next'] as const) {
+    $(`grid-${direction}`).addEventListener('click', () => {
+      const row = selectedRow();
+      if (!row) return;
+      const ids = Array.from(row.__lab_partition as Iterable<any>, item => Number(item.id));
+      const target = gridPage(ids, Number(row.__lab_current))[direction];
+      if (target !== undefined) selectRow(target, selectionView);
     });
   }
   limitInput.addEventListener('change', () => {
@@ -670,6 +703,8 @@ const relationships = `flowchart LR
     #sql-editor { color: CanvasText; -webkit-text-fill-color: CanvasText; caret-color: CanvasText; }
   }
   .actions { display: flex; flex-wrap: wrap; gap: .7rem; margin: 1rem 0; }
+  #grid-pagination { align-items: center; }
+  #grid-pagination[hidden] { display: none; }
   .scroll { overflow-x: auto; margin-bottom: 1rem; }
   .scroll :global(table) { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   .scroll :global(th), .scroll :global(td) { text-align: left; padding: .6rem; border-bottom: 1px solid var(--border-color); white-space: nowrap; }

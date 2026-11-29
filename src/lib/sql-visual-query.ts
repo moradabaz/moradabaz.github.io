@@ -24,10 +24,20 @@ function references(items: Token[]): string[] {
     return item.text.startsWith('"') || !keywords.has(item.text.toUpperCase());
   }).map(item => item.text.replace(/^"|"$/g, '').replaceAll('""','"')))];
 }
-export type VisualQuery = { sql: string; matrixSql: string; checkSql: string; fn: string; resultColumn: string; offset: number; ordered: boolean; aggregate: boolean; argument: string | null; countStar: boolean; frameKind: 'partition' | 'rows' | 'range'; frameClause: string; projections: Projection[]; roles: {value: string[]; partition: string[]; order: string[]} };
-export function visualQuery(source: string): VisualQuery | null {
+export type VisualQuery = { sql: string; matrixSql: string; checkSql: string; inputRelation: string; cteInput: boolean; fn: string; resultColumn: string; offset: number; ordered: boolean; aggregate: boolean; argument: string | null; countStar: boolean; frameKind: 'partition' | 'rows' | 'range'; frameClause: string; projections: Projection[]; roles: {value: string[]; partition: string[]; order: string[]} };
+export function visualQuery(source: string, cteInput = false): VisualQuery | null {
   const sql = source.trim().replace(/;+\s*$/, '');
   const ts = tokens(sql), upper = (i: number) => ts[i]?.text.toUpperCase();
+  if (upper(0) === 'WITH') {
+    // CTE internals are DuckDB's responsibility. Instrument only the outer
+    // SELECT, preserving its complete upstream relation and every window input.
+    const final = ts.find(t => t.depth === 0 && t.text.toUpperCase() === 'SELECT');
+    if (!final || ts.some(t => /^__lab/i.test(t.text.replaceAll('"','')) || t.text === ';')) return null;
+    const plan = visualQuery(sql.slice(final.start), true);
+    if (!plan) return null;
+    const prefix = sql.slice(0, final.start);
+    return {...plan, sql:prefix + plan.sql, matrixSql:prefix + plan.matrixSql, checkSql:prefix + plan.checkSql};
+  }
   const identifier = (s: string) => /^(?:[a-zA-Z_][\w$]*|"(?:""|[^"])+")$/.test(s);
   if (upper(0) !== 'SELECT' || ts.some(t => /^__lab/i.test(t.text.replaceAll('"', '')))) return null;
   if (ts.some(t => ['SELECT','JOIN','GROUP','HAVING','QUALIFY','UNION','INTERSECT','EXCEPT','DISTINCT','WINDOW','OFFSET'].includes(t.text.toUpperCase()) && t !== ts[0])) return null;
@@ -108,12 +118,14 @@ export function visualQuery(source: string): VisualQuery | null {
   const selected = selectedFields.length ? `to_json(struct_pack(${selectedFields.join(', ')}))` : "'{}'";
   const call = sql.slice(ts[open - 1].start, ts[over - 1].end);
   const metadata = `, list(__lab_id) OVER (${members}) AS __lab_members, list(struct_pack(id := __lab_id, data := to_json(${alias}), projected := ${selected})) OVER (${ordering} ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS __lab_partition, __lab_id AS __lab_current, list(__lab_id) OVER (${partition}) AS __lab_square, list(__lab_id) OVER (${ordering}) AS __lab_stair, ${aggregate ? `${call} OVER (${partition})` : 'NULL'} AS __lab_square_value, ${aggregate ? `${call} OVER (${ordering})` : 'NULL'} AS __lab_stair_value, ${argument ?? 'NULL'} AS __lab_argument, ${orderValues} AS __lab_order_values, list(__lab_id) OVER (${orderStart ? `${ordering} RANGE BETWEEN CURRENT ROW AND CURRENT ROW` : partition}) AS __lab_peers `;
-  const prefix = sql.slice(0, ts[from].start) + metadata + 'FROM (SELECT *, row_number() OVER () AS __lab_id FROM ' + table + ') AS ' + alias;
+  // Stable identities across repeated inspections of a derived CTE relation.
+  const input = cteInput ? `SELECT *, row_number() OVER (ORDER BY to_json(__lab_source)) AS __lab_id FROM ${table} AS __lab_source` : `SELECT *, row_number() OVER () AS __lab_id FROM ${table}`;
+  const prefix = sql.slice(0, ts[from].start) + metadata + 'FROM (' + input + ') AS ' + alias;
   const instrumented = prefix + sql.slice(ts[tableEnd - 1].end);
   const end = ts.find(t => t.start > ts[from].start && t.depth === 0 && ['ORDER','LIMIT'].includes(t.text.toUpperCase()))?.start ?? sql.length;
   const checkSql = `SELECT max(__lab_size) AS max_size FROM (SELECT count(*) OVER (${partition}) AS __lab_size ${sql.slice(ts[from].start, end)})`;
   const matrixSql = prefix + sql.slice(ts[tableEnd - 1].end, end);
   const frameKind = frameStart?.text.toUpperCase() === 'ROWS' ? 'rows' : frameStart || orderStart ? 'range' : 'partition';
   const frameClause = frameStart ? sql.slice(frameStart.start, ts[close].start).trim() : orderStart ? 'RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW (default)' : 'Whole partition (default)';
-  return { sql: instrumented, matrixSql, checkSql, fn, resultColumn: ts[close + 2].text.replace(/^"|"$/g, '').replaceAll('""', '"'), offset, ordered: !!orderStart, aggregate, argument, countStar, frameKind, frameClause, projections, roles };
+  return { sql: instrumented, matrixSql, checkSql, inputRelation:table, cteInput, fn, resultColumn: ts[close + 2].text.replace(/^"|"$/g, '').replaceAll('""', '"'), offset, ordered: !!orderStart, aggregate, argument, countStar, frameKind, frameClause, projections, roles };
 }

@@ -8,6 +8,47 @@ import { projectedInputs, columnRoles } from '../src/lib/sql-projection.ts';
 import { gridInputValue, gridResultValue, compactGridValue } from '../src/lib/sql-grid-values.ts';
 import { explainCell, type CellInspection } from '../src/lib/sql-cell-inspection.ts';
 import { highlightSql } from '../src/lib/sql-highlighting.ts';
+import { dailyOrders7dSql } from '../src/lib/sql-examples.ts';
+import { gridPage, GRID_PAGE_SIZE } from '../src/lib/sql-grid-page.ts';
+test('CTE plans inspect only the final window over the complete daily relation', () => {
+  const plan = visualQuery(dailyOrders7dSql);
+  assert.ok(plan);
+  assert.equal(plan.inputRelation,'daily');
+  assert.equal(plan.cteInput,true);
+  assert.equal(plan.fn,'AVG');
+  assert.equal(plan.resultColumn,'moving_avg_7d');
+  assert.equal(plan.frameKind,'range');
+  assert.match(plan.frameClause,/INTERVAL 6 DAYS PRECEDING/);
+  for (const sql of [plan.sql,plan.matrixSql,plan.checkSql]) {
+    assert.match(sql,/^WITH latest_orders/);
+    assert.match(sql,/QUALIFY ROW_NUMBER\(\)/);
+    assert.match(sql,/LEFT JOIN orders_per_day/);
+  }
+  assert.match(plan.sql,/FROM daily AS __lab_source/);
+  assert.match(plan.matrixSql,/list\(__lab_id\) OVER \([\s\S]*RANGE BETWEEN INTERVAL 6 DAYS PRECEDING AND CURRENT ROW/);
+  assert.doesNotMatch(plan.matrixSql,/LIMIT 12|LIMIT 60/);
+  assert.equal(visualQuery('WITH a AS (SELECT * FROM sales) SELECT SUM(a.amount) OVER () AS n FROM a JOIN sales b USING(id)'),null);
+  assert.equal(visualQuery('WITH a AS (SELECT * FROM sales) SELECT SUM(amount) OVER () AS n, AVG(amount) OVER () AS m FROM a'),null);
+});
+test('grid pages slice display identities without mutating full frame inputs', () => {
+  const ids = Array.from({length:683},(_,i)=>i+1);
+  const first = gridPage(ids,1), middle = gridPage(ids,13), last = gridPage(ids,683);
+  assert.equal(first.ids.length,GRID_PAGE_SIZE);
+  assert.equal(first.previous,undefined); assert.equal(first.next,13);
+  assert.deepEqual(middle.ids,[13,14,15,16,17,18,19,20,21,22,23,24]);
+  assert.equal(middle.previous,1);assert.equal(middle.next,25);
+  assert.equal(last.next,undefined);assert.equal(last.ids.at(-1),683);
+  assert.equal(ids.length,683);
+  assert.deepEqual(gridPage([9,2,7],2).ids,[9,2,7]);
+});
+test('large frame explanations abbreviate text while keeping the full AVG denominator', () => {
+  const explanation = explainCalculation({fn:'AVG',argument:'order_count',countStar:false,offset:1,current:683,
+    members:Array.from({length:683},(_,i)=>({id:i+1,value:1})),peers:1,result:'1',reference:true});
+  assert.match(explanation,/683 rows in total/);
+  assert.match(explanation,/671 additional non-null inputs/);
+  assert.match(explanation,/\/ 683 = 1/);
+  assert.ok(explanation.length < 1000);
+});
 test('SQL colouring preserves exact text, quoted content and unfinished edits', () => {
   for (const sql of [
     `select SUM(amount) OVER (PARTITION BY "order" ORDER BY id ROWS 1 PRECEDING) AS v FROM sales WHERE amount > 1.2e-3`,

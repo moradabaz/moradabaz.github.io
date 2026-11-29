@@ -4,13 +4,14 @@ export type Calculation = {
   result: string; reference: boolean;
 };
 export function explainCalculation(c: Calculation): string {
-  const ids = c.members.map(row => `#${row.id}`).join(', ') || 'none';
+  const ids = c.members.slice(0,12).map(row => `#${row.id}`).join(', ') + (c.members.length > 12 ? `, … (${c.members.length} rows in total)` : '') || 'none';
   const context = `Source row #${c.current}. Included input rows: ${ids}. `;
   if (c.reference && !['SUM','AVG','COUNT'].includes(c.fn)) return context + `This is an aggregate-frame reference, not how ${c.fn} calculates its value. Select the actual-query matrix or the result row to inspect that calculation.`;
   const valid = c.members.filter(row => row.value !== null && row.value !== undefined);
   const ignored = c.members.length - valid.length;
   const nulls = ignored ? ` ${ignored} NULL value(s) are ignored.` : '';
-  const values = valid.map(row => String(row.value));
+  const values = valid.slice(0,12).map(row => String(row.value));
+  if (valid.length > 12) values.push(`… [${valid.length - 12} additional non-null inputs]`);
   if (c.fn === 'COUNT') return context + (c.countStar
     ? `COUNT(*) counts every included row: ${c.members.length} = ${c.result}.`
     : `COUNT(${c.argument}) counts non-null values: ${valid.length} = ${c.result}.${nulls}`);
