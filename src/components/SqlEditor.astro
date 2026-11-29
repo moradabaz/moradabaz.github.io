@@ -19,13 +19,8 @@ const relationships = `flowchart LR
   fx_rates["fx_rates · daily currency rates"] -.->|currency plus as-of order date| orders
 `;
 ---
-<section class="editor" aria-labelledby="editor-title">
- <div class="workspace-tools"><span>Drag the dividers to resize panels. Content expands vertically to stay readable.</span><button type="button" id="reset-workspace" class="btn btn-secondary">Reset layout</button></div>
- <div class="workspace-divider column-divider top-divider" role="separator" tabindex="0" aria-label="Resize editor and results columns" aria-orientation="vertical" aria-valuemin="25" aria-valuemax="75" aria-valuenow="50" title="Drag, or use Left and Right arrow keys"></div>
- <div class="workspace-divider row-divider" role="separator" tabindex="0" aria-label="Resize workspace rows" aria-orientation="horizontal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" title="Drag, or use Up and Down arrow keys"></div>
- <div class="workspace-divider column-divider bottom-divider" role="separator" tabindex="0" aria-label="Resize animation and grid columns" aria-orientation="vertical" aria-valuemin="25" aria-valuemax="75" aria-valuenow="50" title="Drag, or use Left and Right arrow keys"></div>
- <section class="workspace-panel query-panel" aria-labelledby="editor-title">
-  <h2 id="editor-title">SQL lab · Event ticketing</h2>
+<section class="dataset-overview" aria-labelledby="dataset-title">
+  <h2 id="dataset-title">Event ticketing · Dataset guide</h2>
   <p>Explore a synthetic application for buying tickets to events. Customers place orders for event sessions; order items contain ticket quantities and prices. Refunds, campaigns, browsing events and exchange rates complete the picture.</p>
   <details><summary>How the models relate</summary>
     <p>Events belong to partners and have scheduled sessions. Each order can contain several ticket lines and refunds. Campaigns have daily spending and email sends; browsing events can be anonymous or linked to a customer.</p>
@@ -33,6 +28,14 @@ const relationships = `flowchart LR
     <p class="note">Arrows show logical join paths from the dataset generator, not enforced foreign keys. orders contains multiple versions per order_id: deduplicate before joining. Aggregate ticket lines and refunds separately to avoid multiplying amounts. Partner tiers require an effective-date join; exchange rates require currency and an as-of date lookup. The practice data deliberately includes orphan records, duplicate customers and missing weekend rates.</p>
   </details>
   <details><summary>Tables and columns</summary><p id="schema-status">Loading dataset…</p><div id="schema-list"></div></details>
+</section>
+<section class="editor" aria-labelledby="editor-title">
+ <div class="workspace-tools"><span>Drag the dividers to resize panels. Content expands vertically to stay readable.</span><button type="button" id="reset-workspace" class="btn btn-secondary">Reset layout</button></div>
+ <div class="workspace-divider column-divider top-divider" role="separator" tabindex="0" aria-label="Resize editor and results columns" aria-orientation="vertical" aria-valuemin="25" aria-valuemax="75" aria-valuenow="50" title="Drag, or use Left and Right arrow keys"></div>
+ <div class="workspace-divider row-divider" role="separator" tabindex="0" aria-label="Resize workspace rows" aria-orientation="horizontal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" title="Drag, or use Up and Down arrow keys"></div>
+ <div class="workspace-divider column-divider bottom-divider" role="separator" tabindex="0" aria-label="Resize animation and grid columns" aria-orientation="vertical" aria-valuemin="25" aria-valuemax="75" aria-valuenow="50" title="Drag, or use Left and Right arrow keys"></div>
+ <section class="workspace-panel query-panel" aria-labelledby="editor-title">
+  <h2 id="editor-title">SQL lab · Event ticketing</h2>
   <div class="actions"><button id="write-mode" type="button" class="btn btn-secondary" aria-pressed="true">Write SQL</button><button id="build-mode" type="button" class="btn btn-secondary" aria-pressed="false">Build with ticketing blocks</button></div>
   <div id="ticket-controls" hidden><TicketBlocks /></div>
   <div id="write-controls">
@@ -611,6 +614,10 @@ const relationships = `flowchart LR
 </script>
 
 <style>
+  .dataset-overview { margin: 1.5rem 0; padding-bottom: .5rem; border-bottom: 1px solid var(--border-color); }
+  .dataset-overview > p { max-width: 95ch; }
+  .dataset-overview details { min-width: 0; overflow-wrap: anywhere; }
+  .dataset-overview summary { cursor: pointer; }
   .editor { margin-bottom: 2rem; }
   .workspace-panel { min-width: 0; padding: 1.25rem; margin-bottom: 1.25rem; border: 1px solid var(--border-color); border-radius: var(--radius-md); background: var(--bg-card); }
   h2, h3, p, details { margin-bottom: 1rem; }
