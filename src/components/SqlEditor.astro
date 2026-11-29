@@ -93,11 +93,11 @@ const relationships = `flowchart LR
     <p class="grid-value-key" id="grid-value-key"></p>
     <div class="window-matrices">
       <figure><figcaption id="matrix-title">Selected function and frame · actual query</figcaption><p id="matrix-result"></p>
-       <aside class="cell-inspector" id="cell-inspector" aria-label="Cell inspection">
-        <strong>Cell inspection</strong>
+       <details class="grid-guide cell-inspector" id="cell-inspector" open>
+        <summary>Cell inspection</summary>
         <p id="cell-summary">Hover over a cell, or focus it and use the arrow keys.</p>
         <p id="cell-reason" role="status">Input rows are highlighted in amber; output rows in purple. Hover previews a cell without changing your selected row and pauses playback.</p>
-       </aside>
+       </details>
        <div class="scroll" id="matrix-viewport"><div id="query-matrix" class="window-grid"></div></div>
       </figure>
     </div>
@@ -647,7 +647,8 @@ const relationships = `flowchart LR
   .window-grid :global(.matrix-axis-label) { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .25rem; min-width: 0; padding: .3rem; text-align: center; overflow-wrap: anywhere; }
   .window-grid :global(.matrix-source) { color: var(--text-muted); font-weight: 400; }
   .window-grid :global(.matrix-axis-value) { color: var(--text-main); font-weight: 600; max-width: 100%; font-size: 1rem; }
-  .cell-inspector { min-height: 11rem; padding: .8rem 1rem; margin: 1rem 0; background: var(--bg-card); border: 1px solid var(--border-color); border-left: 4px solid var(--accent-blue); border-radius: 8px; overflow-wrap: anywhere; box-shadow: var(--shadow-sm); }
+  .cell-inspector { overflow-wrap: anywhere; }
+  .cell-inspector[open] { min-height: 11rem; }
   .cell-inspector p { font-size: .9rem; margin: .4rem 0 0; }
   #editor-input :global(.inspect-input > td) { background: #fef3c7; }
   #editor-results :global(.inspect-output > td) { background: #ede9fe; }
