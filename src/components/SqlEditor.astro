@@ -70,7 +70,7 @@ const relationships = `flowchart LR
  </section>
   <section id="editor-visual" hidden>
    <section class="workspace-panel animation-panel" aria-labelledby="animation-title">
-    <h3 id="animation-title">Query animation</h3>
+    <h3 id="animation-title" tabindex="-1">Query animation</h3>
     <div class="actions"><button type="button" id="editor-prev" class="btn btn-secondary">← Previous</button><button type="button" id="editor-play" class="btn btn-primary">Play</button><button type="button" id="editor-next" class="btn btn-secondary">Next →</button></div>
     <p id="editor-step" aria-live="polite"></p>
     <p class="note">Select any result row or matrix row. Row-label buttons also work with the keyboard. Selecting a comparison matrix explains that reference frame; the actual SQL result stays unchanged. Manual selection pauses playback.</p>
@@ -366,7 +366,7 @@ const relationships = `flowchart LR
         if (target.id === 'editor-input' && roles.includes('result')) cell.dataset.windowResultSource = String(row.__source);
         if (target.id === 'editor-results' && name === '__lab_source') {
           const button = document.createElement('button'); button.type = 'button'; button.className = 'source-select';
-          button.textContent = display(row[name]); button.setAttribute('aria-label',`Select source row #${row[name]} in query results`);
+          button.textContent = display(row[name]); button.setAttribute('aria-label',`Show the animation and window for source row #${row[name]}`);
           cell.append(button);
         } else cell.textContent = display(row[name]);
       });
@@ -612,7 +612,17 @@ const relationships = `flowchart LR
   run.addEventListener('click', () => { void execute(); });
   $('editor-results').addEventListener('click', event => {
     const row = (event.target as HTMLElement).closest<HTMLElement>('[data-result-source]');
-    if (row) selectRow(Number(row.dataset.resultSource), 'actual');
+    if (!row || $('editor-visual').hidden) return;
+    selectRow(Number(row.dataset.resultSource), 'actual');
+    // The desktop visual wrapper uses display: contents; scroll to a real
+    // panel so both lower panels align below the sticky site header.
+    requestAnimationFrame(() => {
+      if ($('editor-visual').hidden) return;
+      const panel = workspace.querySelector<HTMLElement>('.animation-panel')!;
+      const headerHeight = document.querySelector('header.header')?.getBoundingClientRect().height ?? 0;
+      $('animation-title').focus({preventScroll:true});
+      window.scrollTo({top:Math.max(0,window.scrollY + panel.getBoundingClientRect().top - headerHeight - 16), behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+    });
   });
     $('query-matrix').addEventListener('click', event => {
       const cell = (event.target as HTMLElement).closest<HTMLElement>('[data-matrix-output]');
