@@ -20,6 +20,10 @@ const relationships = `flowchart LR
 `;
 ---
 <section class="editor" aria-labelledby="editor-title">
+ <div class="workspace-tools"><span>Drag the dividers to resize panels. Content expands vertically to stay readable.</span><button type="button" id="reset-workspace" class="btn btn-secondary">Reset layout</button></div>
+ <div class="workspace-divider column-divider top-divider" role="separator" tabindex="0" aria-label="Resize editor and results columns" aria-orientation="vertical" aria-valuemin="25" aria-valuemax="75" aria-valuenow="50" title="Drag, or use Left and Right arrow keys"></div>
+ <div class="workspace-divider row-divider" role="separator" tabindex="0" aria-label="Resize workspace rows" aria-orientation="horizontal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" title="Drag, or use Up and Down arrow keys"></div>
+ <div class="workspace-divider column-divider bottom-divider" role="separator" tabindex="0" aria-label="Resize animation and grid columns" aria-orientation="vertical" aria-valuemin="25" aria-valuemax="75" aria-valuenow="50" title="Drag, or use Left and Right arrow keys"></div>
  <section class="workspace-panel query-panel" aria-labelledby="editor-title">
   <h2 id="editor-title">SQL lab · Event ticketing</h2>
   <p>Explore a synthetic application for buying tickets to events. Customers place orders for event sessions; order items contain ticket quantities and prices. Refunds, campaigns, browsing events and exchange rates complete the picture.</p>
@@ -106,6 +110,74 @@ const relationships = `flowchart LR
   import { gridInputValue, gridResultValue, compactGridValue } from '../lib/sql-grid-values';
   import { explainCell } from '../lib/sql-cell-inspection';
   const $ = (id: string) => document.getElementById(id)!;
+  const workspace = document.querySelector<HTMLElement>('.editor')!;
+  const dividers = [...workspace.querySelectorAll<HTMLElement>('.workspace-divider')];
+  const desktop = matchMedia('(min-width: 1200px)');
+  const layoutKey = 'sql-lab-workspace-layout-v1';
+  let columnShare = 50;
+  let rowSizes: [number, number] | undefined;
+  function applyLayout() {
+    workspace.style.setProperty('--left-track', `${columnShare}fr`);
+    workspace.style.setProperty('--right-track', `${100 - columnShare}fr`);
+    workspace.style.setProperty('--top-height', rowSizes ? `${rowSizes[0]}px` : 'auto');
+    workspace.style.setProperty('--bottom-height', rowSizes ? `${rowSizes[1]}px` : 'auto');
+    dividers.forEach(divider => {
+      const columns = divider.classList.contains('column-divider');
+      const value = columns ? columnShare : rowSizes ? 100 * rowSizes[0] / (rowSizes[0] + rowSizes[1]) : 50;
+      divider.setAttribute('aria-valuenow', String(Math.round(value)));
+      divider.setAttribute('aria-valuetext', columns ? `${Math.round(value)}% left column` : rowSizes ? `Requested row heights: ${Math.round(rowSizes[0])} and ${Math.round(rowSizes[1])} pixels; content sets the minimum` : 'Rows fit their content');
+    });
+  }
+  function saveLayout() {
+    try { localStorage.setItem(layoutKey, JSON.stringify({columnShare, rowSizes})); } catch { /* Storage can be disabled. */ }
+  }
+  try {
+    const saved = JSON.parse(localStorage.getItem(layoutKey) ?? 'null');
+    if (Number.isFinite(saved?.columnShare)) columnShare = Math.max(25, Math.min(75, saved.columnShare));
+    if (Array.isArray(saved?.rowSizes) && saved.rowSizes.length === 2 && saved.rowSizes.every((n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= 320 && n <= 10000)) rowSizes = saved.rowSizes;
+  } catch { /* Ignore invalid saved preferences. */ }
+  applyLayout();
+  for (const divider of dividers) {
+    let drag: {id: number; x: number; y: number; share: number; top: number; bottom: number; width: number} | undefined;
+    divider.addEventListener('pointerdown', event => {
+      if (!desktop.matches || !event.isPrimary || event.button !== 0) return;
+      event.preventDefault();
+      divider.focus({preventScroll:true});
+      const bounds = workspace.getBoundingClientRect();
+      drag = {id:event.pointerId, x:event.clientX, y:event.clientY, share:columnShare, top:workspace.querySelector('.query-panel')!.getBoundingClientRect().height, bottom:workspace.querySelector('.matrix-panel')!.getBoundingClientRect().height, width:bounds.width - 16};
+      divider.setPointerCapture(event.pointerId);
+      workspace.classList.add('resizing');
+    });
+    divider.addEventListener('pointermove', event => {
+      if (!drag || drag.id !== event.pointerId) return;
+      if (divider.classList.contains('column-divider')) columnShare = Math.max(25, Math.min(75, drag.share + 100 * (event.clientX - drag.x) / drag.width));
+      else {
+        const delta = Math.max(320 - drag.top, Math.min(drag.bottom - 320, event.clientY - drag.y));
+        rowSizes = [drag.top + delta, drag.bottom - delta];
+      }
+      applyLayout();
+    });
+    const finish = () => { drag = undefined; workspace.classList.remove('resizing'); saveLayout(); };
+    divider.addEventListener('lostpointercapture', finish);
+    divider.addEventListener('pointerup', event => { if (divider.hasPointerCapture(event.pointerId)) divider.releasePointerCapture(event.pointerId); });
+    divider.addEventListener('pointercancel', finish);
+    divider.addEventListener('keydown', event => {
+      const columns = divider.classList.contains('column-divider');
+      const keys = columns ? ['ArrowLeft','ArrowRight'] : ['ArrowUp','ArrowDown'];
+      if (!desktop.matches || !keys.includes(event.key)) return;
+      event.preventDefault();
+      const direction = event.key === keys[0] ? -1 : 1;
+      if (columns) columnShare = Math.max(25, Math.min(75, columnShare + direction * (event.shiftKey ? 10 : 2)));
+      else {
+        const top = workspace.querySelector('.query-panel')!.getBoundingClientRect().height;
+        const bottom = workspace.querySelector('.matrix-panel')!.getBoundingClientRect().height;
+        const delta = Math.max(320 - top, Math.min(bottom - 320, direction * (event.shiftKey ? 160 : 40)));
+        rowSizes = [top + delta, bottom - delta];
+      }
+      applyLayout(); saveLayout();
+    });
+  }
+  $('reset-workspace').addEventListener('click', () => { columnShare = 50; rowSizes = undefined; applyLayout(); saveLayout(); });
   const editor = $('sql-editor') as HTMLTextAreaElement;
   const run = $('editor-run') as HTMLButtonElement;
   const examples = $('sql-example') as HTMLSelectElement;
@@ -148,17 +220,6 @@ const relationships = `flowchart LR
     document.querySelectorAll<HTMLElement>('#query-matrix [data-matrix-output]').forEach(el => el.classList.toggle('inspect-output',Number(el.dataset.matrixOutput) === output));
     document.querySelectorAll<HTMLElement>('#query-matrix [data-matrix-input],#query-matrix [data-matrix-column]').forEach(el => el.classList.toggle('inspect-input',Number(el.dataset.matrixInput ?? el.dataset.matrixColumn) === input));
     cell.classList.add('inspect-cell');
-    // Keep the inspected rows visible in their own panes without moving the
-    // page or the matrix under the pointer.
-    if (matchMedia('(min-width: 1200px)').matches) {
-      for (const [panelSelector,rowSelector] of [['.animation-panel','#editor-input .inspect-input'],['.results-panel','#editor-results .inspect-output']]) {
-        const panel = document.querySelector<HTMLElement>(panelSelector), row = document.querySelector<HTMLElement>(rowSelector);
-        if (!panel || !row) continue;
-        const bounds = panel.getBoundingClientRect(), rect = row.getBoundingClientRect();
-        if (rect.top < bounds.top + 64) panel.scrollTop -= bounds.top + 64 - rect.top;
-        else if (rect.bottom > bounds.bottom - 8) panel.scrollTop += rect.bottom - bounds.bottom + 8;
-      }
-    }
     const ids = Array.from(out.__lab_partition as Iterable<any>, item => Number(item.id));
     const members = Array.from(membership(out) ?? [], Number);
     const included = members.includes(input);
@@ -579,7 +640,7 @@ const relationships = `flowchart LR
   .window-grid :global(.matrix-axis-label) { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .25rem; min-width: 0; padding: .3rem; text-align: center; overflow-wrap: anywhere; }
   .window-grid :global(.matrix-source) { color: var(--text-muted); font-weight: 400; }
   .window-grid :global(.matrix-axis-value) { color: var(--text-main); font-weight: 600; max-width: 100%; font-size: 1rem; }
-  .cell-inspector { position: sticky; top: 4.5rem; z-index: 5; height: 11rem; overflow-y: auto; padding: .8rem 1rem; margin: 1rem 0; background: var(--bg-card); border: 1px solid var(--border-color); border-left: 4px solid var(--accent-blue); border-radius: 8px; overflow-wrap: anywhere; box-shadow: var(--shadow-sm); }
+  .cell-inspector { position: sticky; top: 4.5rem; z-index: 5; min-height: 11rem; padding: .8rem 1rem; margin: 1rem 0; background: var(--bg-card); border: 1px solid var(--border-color); border-left: 4px solid var(--accent-blue); border-radius: 8px; overflow-wrap: anywhere; box-shadow: var(--shadow-sm); }
   .cell-inspector p { font-size: .9rem; margin: .4rem 0 0; }
   #editor-input :global(.inspect-input > td) { background: #fef3c7; }
   #editor-results :global(.inspect-output > td) { background: #ede9fe; }
@@ -607,18 +668,35 @@ const relationships = `flowchart LR
   .scroll :global(.window-column) { font-weight: 600; }
   #schema-list :global(p) { overflow-wrap: anywhere; font-size: .9rem; }
   button:disabled { opacity: .5; }
+  .workspace-tools, .workspace-divider { display: none; }
   @media(min-width: 1200px) {
-    .editor { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); grid-template-areas: 'query results' 'visual visual'; gap: 1rem; }
-    #editor-visual { grid-area: visual; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); grid-template-areas: 'animation matrix'; gap: 1rem; min-width: 0; margin-top: 0; }
+    .editor { display: grid; grid-template-columns: minmax(0,var(--left-track,50fr)) 16px minmax(0,var(--right-track,50fr)); grid-template-rows: auto minmax(min-content,var(--top-height,auto)) 16px minmax(min-content,var(--bottom-height,auto)); }
+    .workspace-tools { grid-column: 1 / -1; grid-row: 1; display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: .75rem; color: var(--text-muted); font-size: .9rem; }
+    #editor-visual { display: contents; }
     #editor-visual[hidden] { display: none; }
-    .query-panel { grid-area: query; }
-    .results-panel { grid-area: results; }
-    .animation-panel { grid-area: animation; }
-    .matrix-panel { grid-area: matrix; }
-    .workspace-panel { height: clamp(320px, calc((100dvh - 20rem) / 2), 600px); overflow: auto; margin: 0; scrollbar-gutter: stable; }
-    .workspace-panel > h2, .workspace-panel > h3 { position: sticky; top: 0; z-index: 8; padding: .5rem 0; background: var(--bg-card); border-bottom: 1px solid var(--border-color); }
-    .cell-inspector { top: 3.2rem; height: 8rem; }
-    .window-grid :global([data-matrix-output]) { scroll-margin-block-start: 13rem; }
+    .query-panel { grid-column: 1; grid-row: 2; display: flex; flex-direction: column; }
+    #write-controls { flex: 1; display: flex; flex-direction: column; }
+    #write-controls[hidden] { display: none; }
+    #sql-editor { flex: 1; min-height: 17rem; }
+    .results-panel { grid-column: 3; grid-row: 2; }
+    .animation-panel { grid-column: 1; grid-row: 4; }
+    .matrix-panel { grid-column: 3; grid-row: 4; }
+    .workspace-panel { min-height: 320px; margin: 0; overflow-wrap: anywhere; }
+    .workspace-divider { position: relative; display: flex; align-items: center; justify-content: center; touch-action: none; border-radius: 8px; }
+    .workspace-divider::after { content: ''; background: var(--border-color); border-radius: 4px; }
+    .workspace-divider::before { content: ''; position: absolute; background: var(--text-muted); border-radius: 4px; }
+    .column-divider::before { width: 4px; height: 2rem; }
+    .row-divider::before { height: 4px; width: 2rem; }
+    .column-divider { grid-column: 2; cursor: col-resize; }
+    .column-divider::after { width: 4px; height: 100%; }
+    .top-divider { grid-row: 2; }
+    .bottom-divider { grid-row: 4; }
+    .row-divider { grid-column: 1 / -1; grid-row: 3; cursor: row-resize; }
+    .row-divider::after { height: 4px; width: 100%; }
+    .workspace-divider:hover::after, .workspace-divider:focus-visible::after { background: var(--accent-blue); }
+    .workspace-divider:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: -2px; }
+    .editor:has(#editor-visual[hidden]) .row-divider, .editor:has(#editor-visual[hidden]) .bottom-divider { display: none; }
+    .resizing { user-select: none; }
   }
   @media(max-width: 600px) { .workspace-panel { padding: .8rem; } }
   @media(prefers-reduced-motion: reduce) { .scroll :global(tr), .window-grid :global(.window-cell) { transition: none; } }
