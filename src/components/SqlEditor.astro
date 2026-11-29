@@ -95,6 +95,21 @@ const relationships = `flowchart LR
       <p id="visual-status" role="status"></p>
       <p class="note">Visual scope: one standalone SUM, AVG, COUNT, ROW_NUMBER, RANK, LAG or LEAD window, with AS alias, in the final SELECT on one relation (optional WHERE, ORDER BY and LIMIT). Upstream CTEs may contain joins, aggregation, QUALIFY and their own windows: the grid explains only the final window, using its complete input relation. Joins or multiple windows in the final SELECT still show results only. Visual partitions support up to 1,000 rows. LAG/LEAD offsets must be non-negative integer literals. Ranking highlights show ranking context, not an aggregate frame.</p>
     </details>
+    <section id="grid-date-controls" aria-label="Date navigation" hidden>
+      <div class="date-jump actions">
+        <label for="grid-date">Jump to date</label>
+        <input type="date" id="grid-date" aria-describedby="grid-date-help grid-date-status" />
+        <button type="button" id="grid-date-go" class="btn btn-secondary">Go to date</button>
+        <label class="frame-focus"><input type="checkbox" id="grid-follow-frame" /> Keep actual frame in view</label>
+      </div>
+      <p class="note" id="grid-date-help">Available dates come from the window ORDER BY in the current partition. Jumping selects Actual window and reveals its frame across page boundaries. Turn off frame focus to return to fixed pages. SQL results and the output limit stay unchanged.</p>
+      <p id="grid-date-status" role="status"></p>
+      <details id="date-frame-details" open>
+        <summary>Days in the selected SQL frame</summary>
+        <p class="note" id="date-frame-summary"></p>
+        <div id="date-frame-rows" class="scroll"></div>
+      </details>
+    </section>
     <div id="grid-pagination" class="actions" role="group" aria-label="Grid page" hidden>
       <button type="button" id="grid-previous" class="btn btn-secondary">← Previous grid page</button>
       <span id="grid-page-info" role="status"></span>
@@ -123,7 +138,7 @@ const relationships = `flowchart LR
   import { gridInputValue, gridResultValue, compactGridValue } from '../lib/sql-grid-values';
   import { explainCell } from '../lib/sql-cell-inspection';
   import { highlightSql } from '../lib/sql-highlighting';
-  import { gridPage, MAX_VISUAL_PARTITION } from '../lib/sql-grid-page';
+  import { gridPage, calendarRows, MAX_VISUAL_PARTITION, type CalendarRow } from '../lib/sql-grid-page';
   import { dailyOrders7dSql } from '../lib/sql-examples';
   const $ = (id: string) => document.getElementById(id)!;
   const workspace = document.querySelector<HTMLElement>('.editor')!;
@@ -236,6 +251,12 @@ const relationships = `flowchart LR
   let hoverKey = '';
   let touchInspection = false;
   let matrixIds: number[] = [];
+  let dateRows: CalendarRow[] = [];
+  const dateInput = $('grid-date') as HTMLInputElement;
+  const followFrame = $('grid-follow-frame') as HTMLInputElement;
+  function displayPage(ids: number[], row: Record<string, any>) {
+    return gridPage(ids,Number(row.__lab_current),dateRows.length && followFrame.checked && selectionView === 'actual' ? Array.from(row.__lab_members ?? [],Number) : undefined);
+  }
   function clearCellInspection() {
     hoverKey = '';
     touchInspection = false;
@@ -352,17 +373,10 @@ const relationships = `flowchart LR
     });
     target.replaceChildren(el);
   }
-  function refreshInputResults() {
-    if (!plan) return;
-    const values = new Map([...data, ...matrixRows].map(row => [Number(row.__lab_current), row[plan!.resultColumn]]));
-    document.querySelectorAll<HTMLElement>('#editor-input [data-window-result-source]').forEach(cell => {
-      const source = Number(cell.dataset.windowResultSource);
-      cell.textContent = values.has(source) ? display(values.get(source)) : '…';
-    });
-  }
   function draw() {
     if (!data.length || !plan) return;
     clearCellInspection();
+    $('grid-date-status').textContent = '';
     const row = selectedRow();
     const partition = Array.from(row.__lab_partition as Iterable<any>).map(item => {
       const record = JSON.parse(item.data); delete record.__lab_id;
@@ -370,7 +384,7 @@ const relationships = `flowchart LR
     });
     const members = new Set(Array.from((membership(row) ?? []) as Iterable<any>, Number));
     const current = Number(row.__lab_current);
-    const page = gridPage(partition.map(item => item.__source), current);
+    const page = displayPage(partition.map(item => item.__source), row);
     const role = ['LAG','LEAD'].includes(plan.fn) ? `reads the row ${plan.offset} position(s) ${plan.fn === 'LAG' ? 'before' : 'after'} it` : ['RANK','ROW_NUMBER'].includes(plan.fn) ? 'uses the highlighted ranking context' : 'aggregates the highlighted frame';
     $('editor-step').textContent = `${inspected ? `Source #${current} (outside displayed output)` : `Output ${index + 1}/${data.length}, source #${current}`}: ${plan.fn} ${role}. Actual query result: ${display(row[plan.resultColumn])}. ${selectionView === 'actual' ? 'Actual query' : selectionView === 'square' ? 'Whole-partition reference' : 'Cumulative RANGE reference'}: ${members.size} frame member(s); ${page.ids.filter(id => members.has(id)).length} shown on this page.`;
     const columns = ['__source', ...Object.keys(partition[0] ?? {}).filter(key => key !== '__source')];
@@ -411,7 +425,8 @@ const relationships = `flowchart LR
     const key = allIds.join(',');
     if (key !== matrixKey) {
       const request = ++matrixRequest, query = version;
-      matrixKey = key; matrixRows = []; renderedMatrixView = '';
+      matrixKey = key; matrixRows = []; dateRows = []; renderedMatrixView = '';
+      $('grid-date-controls').hidden = true;
       $('query-matrix').replaceChildren(); $('matrix-result').textContent = '';
       $('matrix-context').textContent = 'Calculating frames over the complete input partition…';
       const activePlan = plan;
@@ -432,7 +447,15 @@ const relationships = `flowchart LR
           if (!match || display(match[activePlan.resultColumn]) !== display(output[activePlan.resultColumn]) || display(Array.from(match.__lab_members ?? [], Number)) !== display(Array.from(output.__lab_members ?? [], Number))) throw new Error('Matrix and result disagree. Add unique ordering columns.');
         }
         matrixRows = full;
-        refreshInputResults();
+        if (activePlan.aggregate) {
+          const lookup = new Map(full.map(row => [Number(row.__lab_current),row]));
+          dateRows = calendarRows(allIds.map(id => ({id,key:String(lookup.get(id)?.__lab_order_values ?? '[]')})));
+        }
+        if (!dateRows.length) followFrame.checked = false;
+        // Keep the input table and grid on the same slice after a partition
+        // finishes loading or stops supporting calendar-date navigation.
+        draw();
+        return;
       } catch (error) {
         if (query !== version || request !== matrixRequest) return;
         matrixKey = ''; matrixCache.delete(key);
@@ -440,7 +463,7 @@ const relationships = `flowchart LR
         return;
       }
     }
-    const page = gridPage(allIds, Number(selectedRow()?.__lab_current)), ids = page.ids;
+    const page = displayPage(allIds, selectedRow()), ids = page.ids;
     const selected = matrixRows.find(row => Number(row.__lab_current) === Number(selectedRow()?.__lab_current));
     if (!selected || !plan) return;
     const renderedPage = `${selectionView}/${ids.join(',')}`;
@@ -487,10 +510,25 @@ const relationships = `flowchart LR
     const selectedMembers = Array.from(membership(selected) ?? [], Number);
     const outside = selectedMembers.filter(id => !ids.includes(id)).length;
     $('matrix-context').textContent = `Window input: ${plan.inputRelation}${plan.cteInput ? ' (after all upstream CTEs)' : ''}. Full partition: ${allIds.length} rows. Showing positions ${page.start + 1}–${page.start + ids.length}. Source #${current}: ${selectedMembers.length} frame member(s), ${outside} outside this grid page. All members contribute to DuckDB’s result, including those not drawn. ${plan.ordered ? 'The staircase follows the window order, including ties; Actual window follows the query’s frame.' : 'Without a window ORDER BY, the reference frames have identical membership.'}`;
-    $('grid-pagination').hidden = allIds.length <= ids.length;
+    $('grid-pagination').hidden = allIds.length <= ids.length || !!(dateRows.length && followFrame.checked && selectionView === 'actual');
     $('grid-page-info').textContent = `Positions ${page.start + 1}–${page.start + ids.length} of ${allIds.length}`;
     ($('grid-previous') as HTMLButtonElement).disabled = page.previous === undefined;
     ($('grid-next') as HTMLButtonElement).disabled = page.next === undefined;
+    $('grid-date-controls').hidden = !dateRows.length;
+    if (dateRows.length) {
+      const dates = dateRows.map(row => row.date).sort();
+      dateInput.min = dates[0]; dateInput.max = dates.at(-1)!;
+      dateInput.value = dateRows.find(row => row.id === current)?.date ?? '';
+      const actualMembers = new Set(Array.from(selected.__lab_members ?? [],Number));
+      const lookup = new Map(matrixRows.map(row => [Number(row.__lab_current),row]));
+      const contributors = dateRows.filter(row => actualMembers.has(row.id)).map(row => ({
+        __source:row.id, date:row.date, value:plan!.countStar ? 1 : lookup.get(row.id)?.__lab_argument,
+        contribution:!plan!.countStar && lookup.get(row.id)?.__lab_argument == null ? `NULL · ignored by ${plan!.fn}` : 'Included',
+      }));
+      const bounds = contributors.map(row => row.date).sort();
+      $('date-frame-summary').textContent = `Actual SQL frame for ${dateInput.value}: ${contributors.length} input row(s)${bounds.length ? `, ${bounds[0]} to ${bounds.at(-1)}` : ''}. ${plan.fn} = ${display(selected[plan.resultColumn])}. Every frame input is listed below, including inputs outside fixed grid pages. Missing dates are not invented; NULL values are listed but ignored by the aggregate. Comparison views do not change this calculation.`;
+      table($('date-frame-rows'),['__source','date','value','contribution'],contributors,row => row.__source === current ? 'active' : 'included');
+    }
     $('matrix-title').textContent = selectionView === 'square' ? 'Whole partition · no window ORDER BY' : selectionView === 'stair' ? 'Cumulative RANGE · window ORDER BY' : 'Selected function and frame · actual query';
     $('matrix-result').textContent = selectionView === 'actual' ? `${plan.fn} = ${display(selected[plan.resultColumn])} · ${inspected ? 'inspected outside the output limit' : 'same result as the output table'}` : plan.aggregate ? `${plan.fn} = ${display(selectionView === 'square' ? selected.__lab_square_value : selected.__lab_stair_value)} · reference frame, not the SQL output` : 'Aggregate frame comparison only; choose Actual window for the function result';
     $('grid-value-key').textContent = plan.countStar ? 'Cell values: 1 per input row for COUNT(*). Row labels: the count for that output row.' : plan.argument !== null ? `Cell values: ${plan.argument}, evaluated by DuckDB. Row labels: ${plan.fn} result for the selected view. Grey values are excluded from that row’s frame.` : `Cell values: the evaluated window ORDER BY keys${plan.ordered ? '' : ' (no order selected: each cell represents a row)'}. Row labels: ${selectionView === 'actual' ? plan.fn + ' result' : '— because this is only an aggregate-frame reference'}.`;
@@ -504,6 +542,9 @@ const relationships = `flowchart LR
   }
   function invalidate() {
     clearCellInspection(); matrixIds = [];
+    dateRows = []; followFrame.checked = false; dateInput.value = '';
+    $('grid-date-controls').hidden = true; $('date-frame-rows').replaceChildren();
+    $('grid-date-status').textContent = '';
     version++; stop(); data = []; plan = null;
     inspected = undefined; selectionView = 'actual'; $('row-calculation').textContent = '';
     outputColumns = []; projectedColumnInfo = [];
@@ -616,6 +657,17 @@ const relationships = `flowchart LR
       if (target !== undefined) selectRow(target, selectionView);
     });
   }
+  function jumpToDate() {
+    const target = dateRows.find(row => row.date === dateInput.value);
+    if (!target) { $('grid-date-status').textContent = 'No input row exists for this date in the current partition. Choose an available date; your selected row is unchanged.'; return; }
+    followFrame.checked = true;
+    selectRow(target.id,'actual');
+    $('grid-date-status').textContent = `Selected ${target.date}. The grid follows its actual SQL frame; all contributing dates are listed below.`;
+  }
+  $('grid-date-go').addEventListener('click',jumpToDate);
+  dateInput.addEventListener('change',jumpToDate);
+  dateInput.addEventListener('keydown',event => { if (event.key === 'Enter') { event.preventDefault(); jumpToDate(); } });
+  followFrame.addEventListener('change',() => { stop(); $('grid-date-status').textContent = ''; draw(); });
   limitInput.addEventListener('change', () => {
     document.dispatchEvent(new CustomEvent('sql-lab:limit', {detail:limitInput.checked ? 10 : null}));
     if (!builderMode) void execute();
@@ -705,6 +757,12 @@ const relationships = `flowchart LR
   .actions { display: flex; flex-wrap: wrap; gap: .7rem; margin: 1rem 0; }
   #grid-pagination { align-items: center; }
   #grid-pagination[hidden] { display: none; }
+  #grid-date-controls { margin: 1rem 0; padding: 1rem; border: 1px solid var(--border-color); border-radius: 8px; }
+  .date-jump { align-items: center; }
+  .date-jump label { margin: 0; }
+  .date-jump input[type="date"] { max-width: 100%; min-width: 0; padding: .6rem; border: 1px solid var(--border-color); border-radius: var(--radius-sm); color: var(--text-main); background: var(--bg-card); font: inherit; }
+  .frame-focus { display: flex; align-items: center; gap: .5rem; }
+  #date-frame-details summary { cursor: pointer; font-weight: 600; }
   .scroll { overflow-x: auto; margin-bottom: 1rem; }
   .scroll :global(table) { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   .scroll :global(th), .scroll :global(td) { text-align: left; padding: .6rem; border-bottom: 1px solid var(--border-color); white-space: nowrap; }

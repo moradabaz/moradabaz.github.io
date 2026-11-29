@@ -9,7 +9,24 @@ import { gridInputValue, gridResultValue, compactGridValue } from '../src/lib/sq
 import { explainCell, type CellInspection } from '../src/lib/sql-cell-inspection.ts';
 import { highlightSql } from '../src/lib/sql-highlighting.ts';
 import { dailyOrders7dSql } from '../src/lib/sql-examples.ts';
-import { gridPage, GRID_PAGE_SIZE } from '../src/lib/sql-grid-page.ts';
+import { gridPage, calendarRows, GRID_PAGE_SIZE } from '../src/lib/sql-grid-page.ts';
+test('frame focus includes all seven inputs across a fixed page boundary', () => {
+  const ids = Array.from({length:683},(_,i)=>i+1);
+  const members = [7,8,9,10,11,12,13];
+  const page = gridPage(ids,13,members);
+  assert.ok(members.every(id=>page.ids.includes(id)));
+  assert.equal(page.ids.length,12);
+  assert.equal(page.start,6);
+  assert.ok(gridPage(ids,683,[677,678,679,680,681,682,683]).ids.includes(683));
+  assert.equal(gridPage(ids,1,[1]).start,0);
+  assert.ok(gridPage(ids,400,ids).ids.includes(400));
+  assert.equal(ids.length,683);
+});
+test('date navigation uses single valid evaluated calendar keys, preserving ties and gaps', () => {
+  const rows = [{id:3,key:'["2025-01-10"]'},{id:4,key:'["2025-01-10"]'},{id:9,key:'["2025-01-20"]'}];
+  assert.deepEqual(calendarRows(rows),[{id:3,date:'2025-01-10'},{id:4,date:'2025-01-10'},{id:9,date:'2025-01-20'}]);
+  for (const key of ['[null]','["2025-02-30"]','["2025-01-10", "a"]','["2025-01-10T12:00:00"]','[123]','invalid']) assert.deepEqual(calendarRows([{id:1,key}]),[]);
+});
 test('CTE plans inspect only the final window over the complete daily relation', () => {
   const plan = visualQuery(dailyOrders7dSql);
   assert.ok(plan);
