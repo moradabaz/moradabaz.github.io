@@ -89,13 +89,25 @@ export function visualQuery(source: string): VisualQuery | null {
   const partTokens = bodyTokens.filter(t => t.start < (orderStart?.start ?? frameStart?.start ?? ts[close].start));
   const orderTokens = orderStart ? bodyTokens.filter(t => t.start > orderStart.start && t.start < (frameStart?.start ?? ts[close].start)) : [];
   const roles = {value: references(valueTokens), partition: references(partTokens), order: references(orderTokens)};
+  const orderExpressions: string[] = [];
+  if (orderStart) {
+    const items = orderTokens.slice(1); // skip BY
+    let begin = 0;
+    for (let i = 0; i <= items.length; i++) {
+      if (i !== items.length && !(items[i].text === ',' && items[i].depth === orderStart.depth)) continue;
+      const expression = items.slice(begin, i); begin = i + 1;
+      while (expression.length && expression.at(-1)!.depth === orderStart.depth && ['ASC','DESC','NULLS','FIRST','LAST'].includes(expression.at(-1)!.text.toUpperCase())) expression.pop();
+      if (expression.length) orderExpressions.push(sql.slice(expression[0].start, expression.at(-1)!.end));
+    }
+  }
+  const orderValues = orderExpressions.length ? `to_json([${orderExpressions.map(expression => `CAST((${expression}) AS VARCHAR)`).join(', ')}])` : "'[]'";
   // Cast each projected scalar to text inside DuckDB, preserving exact decimal
   // values. The key is positional so aliases and computed SELECT expressions
   // map to the actual result schema rather than guessed source-column names.
   const selectedFields = projections.filter(p => !p.window && !p.wildcard).map(p => `${p.key} := CAST((${p.expression}) AS VARCHAR)`);
   const selected = selectedFields.length ? `to_json(struct_pack(${selectedFields.join(', ')}))` : "'{}'";
   const call = sql.slice(ts[open - 1].start, ts[over - 1].end);
-  const metadata = `, list(__lab_id) OVER (${members}) AS __lab_members, list(struct_pack(id := __lab_id, data := to_json(${alias}), projected := ${selected})) OVER (${ordering} ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS __lab_partition, __lab_id AS __lab_current, list(__lab_id) OVER (${partition}) AS __lab_square, list(__lab_id) OVER (${ordering}) AS __lab_stair, ${aggregate ? `${call} OVER (${partition})` : 'NULL'} AS __lab_square_value, ${aggregate ? `${call} OVER (${ordering})` : 'NULL'} AS __lab_stair_value, ${argument ?? 'NULL'} AS __lab_argument, list(__lab_id) OVER (${orderStart ? `${ordering} RANGE BETWEEN CURRENT ROW AND CURRENT ROW` : partition}) AS __lab_peers `;
+  const metadata = `, list(__lab_id) OVER (${members}) AS __lab_members, list(struct_pack(id := __lab_id, data := to_json(${alias}), projected := ${selected})) OVER (${ordering} ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS __lab_partition, __lab_id AS __lab_current, list(__lab_id) OVER (${partition}) AS __lab_square, list(__lab_id) OVER (${ordering}) AS __lab_stair, ${aggregate ? `${call} OVER (${partition})` : 'NULL'} AS __lab_square_value, ${aggregate ? `${call} OVER (${ordering})` : 'NULL'} AS __lab_stair_value, ${argument ?? 'NULL'} AS __lab_argument, ${orderValues} AS __lab_order_values, list(__lab_id) OVER (${orderStart ? `${ordering} RANGE BETWEEN CURRENT ROW AND CURRENT ROW` : partition}) AS __lab_peers `;
   const prefix = sql.slice(0, ts[from].start) + metadata + 'FROM (SELECT *, row_number() OVER () AS __lab_id FROM ' + table + ') AS ' + alias;
   const instrumented = prefix + sql.slice(ts[tableEnd - 1].end);
   const end = ts.find(t => t.start > ts[from].start && t.depth === 0 && ['ORDER','LIMIT'].includes(t.text.toUpperCase()))?.start ?? sql.length;

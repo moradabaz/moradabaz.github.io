@@ -50,6 +50,7 @@ const relationships = `flowchart LR
   <p class="note">Uncheck to display all rows returned by the SQL, without the previous 200-row cap. A LIMIT written in the SQL still applies. Output limits do not shorten partitions or frames; sample views and WHERE do change the input.</p>
   <p id="editor-status" role="status"></p>
   <div id="editor-results" class="scroll"></div>
+  <p id="visual-fallback" role="status"></p>
   <section id="editor-visual" hidden>
     <h3>Query animation</h3>
     <div class="actions"><button type="button" id="editor-prev" class="btn btn-secondary">← Previous</button><button type="button" id="editor-play" class="btn btn-primary">Play</button><button type="button" id="editor-next" class="btn btn-secondary">Next →</button></div>
@@ -57,7 +58,7 @@ const relationships = `flowchart LR
     <p class="note">Select any result row or matrix row. Row-label buttons also work with the keyboard. Selecting a comparison matrix explains that reference frame; the actual SQL result stays unchanged. Manual selection pauses playback.</p>
     <div class="calculation" aria-live="polite" aria-atomic="true"><h4>Selected row calculation</h4><p id="row-calculation"></p></div>
     <p id="column-context" class="note"></p>
-    <p class="note">Input columns below follow SELECT, including aliases and selected expressions. The window result is shown in the output table. “Source row” is a visual identifier linking tables and matrices, not an additional SQL column. Dependency badges mean a selected expression uses a window column; the expression itself may differ from the window argument.</p>
+    <p class="note">Input columns below follow SELECT, including aliases and selected expressions. The window-result column repeats the actual SQL result for each input row, including rows beyond the output limit. It does not change when you select a reference frame. “Source row” is a visual identifier, not an additional SQL column.</p>
     <div id="editor-input" class="scroll"></div>
     <details id="full-row-details"><summary>Ver fila completa</summary><p class="note">All original columns of the selected source row. Unmarked columns are context, not value, partition or order inputs to this window.</p><div id="editor-full-row" class="scroll"></div></details>
     <h3>Square, staircase and selected window</h3>
@@ -67,13 +68,18 @@ const relationships = `flowchart LR
       <button id="matrix-actual" type="button" class="btn btn-secondary" aria-pressed="true">Ventana real</button>
     </div>
     <p id="matrix-context"></p>
+    <details class="grid-guide" id="grid-guide" open>
+      <summary>Cómo leer el grid y alcance de la animación</summary>
+      <p class="note">Rows and columns use the same source-row numbers as the tables. Column headers show #row and its input value; row headers show #row and its window result for the selected view. Each cell repeats its column's input value. Blue cells are inside the frame; grey cells show values outside it and do not contribute. Long values are abbreviated visually; their full text is available in the header and cell tooltips.</p>
+      <p class="note">The full input partition remains visible even when only 10 output rows are displayed. NULL rows can belong to a frame even though SUM, AVG and COUNT(column) ignore their values. The first two options compare aggregate frames; choose Ventana real for the actual function and frame. Without a window ORDER BY, the first two options show identical membership.</p>
+      <p id="visual-status" role="status"></p>
+      <p class="note">Visual scope: one standalone SUM, AVG, COUNT, ROW_NUMBER, RANK, LAG or LEAD window, with AS alias, on one table (optional WHERE, ORDER BY and LIMIT). Joins, CTEs, multiple windows and other SQL still execute, with results only. Visual partitions are limited to 60 rows. LAG/LEAD offsets must be non-negative integer literals. Ranking highlights show ranking context, not an aggregate frame.</p>
+    </details>
+    <p class="grid-value-key" id="grid-value-key"></p>
     <div class="window-matrices">
       <figure><figcaption id="matrix-title">Selected function and frame · actual query</figcaption><p id="matrix-result"></p><div class="scroll"><div id="query-matrix" class="window-grid"></div></div></figure>
     </div>
-    <p class="note">Rows and columns use the same source-row numbers as the tables. The full input partition remains visible even when only 10 output rows are displayed. Cells show frame membership: NULL rows can belong to a frame even though SUM, AVG and COUNT(column) ignore their values. The first two options compare aggregate frames; choose Ventana real for the actual function and frame. Without a window ORDER BY, the first two options show identical membership.</p>
   </section>
-  <p id="visual-status" role="status"></p>
-  <p class="note">Visual scope: one standalone SUM, AVG, COUNT, ROW_NUMBER, RANK, LAG or LEAD window, with AS alias, on one table (optional WHERE, ORDER BY and LIMIT). Joins, CTEs, multiple windows and other SQL still execute, with results only. Visual partitions are limited to 60 rows. LAG/LEAD offsets must be non-negative integer literals. Ranking highlights show ranking context, not an aggregate frame.</p>
 </section>
 
 <script>
@@ -81,6 +87,7 @@ const relationships = `flowchart LR
   import { windowDescriptions } from '../lib/sql-blocks';
   import { explainCalculation } from '../lib/sql-explanation';
   import { columnRoles, projectedInputs, type ColumnInfo } from '../lib/sql-projection';
+  import { gridInputValue, gridResultValue, compactGridValue } from '../lib/sql-grid-values';
   const $ = (id: string) => document.getElementById(id)!;
   const editor = $('sql-editor') as HTMLTextAreaElement;
   const run = $('editor-run') as HTMLButtonElement;
@@ -166,6 +173,7 @@ const relationships = `flowchart LR
         cell.dataset.column = name;
         const roles = info.find(item => item.name === name)?.roles ?? [];
         if (roles.length) { cell.dataset.roles = roles.join(','); cell.classList.add('window-column'); }
+        if (target.id === 'editor-input' && roles.includes('result')) cell.dataset.windowResultSource = String(row.__source);
         if (target.id === 'editor-results' && name === '__lab_source') {
           const button = document.createElement('button'); button.type = 'button'; button.className = 'source-select';
           button.textContent = display(row[name]); button.setAttribute('aria-label',`Select source row #${row[name]} in query results`);
@@ -174,6 +182,14 @@ const relationships = `flowchart LR
       });
     });
     target.replaceChildren(el);
+  }
+  function refreshInputResults() {
+    if (!plan) return;
+    const values = new Map([...data, ...matrixRows].map(row => [Number(row.__lab_current), row[plan!.resultColumn]]));
+    document.querySelectorAll<HTMLElement>('#editor-input [data-window-result-source]').forEach(cell => {
+      const source = Number(cell.dataset.windowResultSource);
+      cell.textContent = values.has(source) ? display(values.get(source)) : '…';
+    });
   }
   function draw() {
     if (!data.length || !plan) return;
@@ -194,7 +210,9 @@ const relationships = `flowchart LR
     const projected = projectedInputs(plan, outputColumns, inputs);
     projectedColumnInfo = projected.columns;
     const classify = (item: Record<string, any>) => `${members.has(item.__source) ? 'included' : ''} ${item.__source === current ? 'active' : ''}`;
-    table($('editor-input'), ['__source', ...projected.columns.map(c => c.name)], projected.rows, classify, projected.columns);
+    const results = new Map([...data, ...matrixRows].map(item => [Number(item.__lab_current), item[plan!.resultColumn]]));
+    const inputRows = projected.rows.map(item => ({...item,[plan!.resultColumn]:results.has(Number(item.__source)) ? results.get(Number(item.__source)) : '…'}));
+    table($('editor-input'), ['__source', ...projected.columns.map(c => c.name), plan.resultColumn], inputRows, classify, [...projected.columns,{name:plan.resultColumn,expression:'Actual SQL window result, independent of the reference-frame selector',roles:['result']}]);
     const full = partition.find(item => item.__source === current)!;
     table($('editor-full-row'), columns, [full], classify, columns.filter(c => c !== '__source').map(name => ({name,expression:name,roles:columnRoles(plan!,[name])})));
     const describe = (role: 'value' | 'partition' | 'order') => {
@@ -240,6 +258,7 @@ const relationships = `flowchart LR
           if (!match || display(match[activePlan.resultColumn]) !== display(output[activePlan.resultColumn]) || display(Array.from(match.__lab_members ?? [], Number)) !== display(Array.from(output.__lab_members ?? [], Number))) throw new Error('Matrix and result disagree. Add unique ordering columns.');
         }
         matrixRows = full;
+        refreshInputResults();
       } catch (error) {
         if (query !== version || request !== matrixRequest) return;
         matrixKey = ''; matrixCache.delete(key);
@@ -252,19 +271,32 @@ const relationships = `flowchart LR
     if (renderedMatrixView !== selectionView) {
           const grid = $('query-matrix'); grid.replaceChildren();
           const membership = selectionView === 'square' ? '__lab_square' : selectionView === 'stair' ? '__lab_stair' : '__lab_members';
-          grid.style.gridTemplateColumns = `4rem repeat(${ids.length}, minmax(26px, 1fr))`; grid.style.minWidth = `${64 + ids.length * 26}px`;
+          const rows = new Map(matrixRows.map(row => [Number(row.__lab_current), row]));
+          const inputs = new Map(ids.map(source => [source,gridInputValue(plan!,rows.get(source)!)]));
+          const longest = Math.max(...Array.from(inputs.values(), value => Math.min(value.length,40)), ...matrixRows.map(row => Math.min(gridResultValue(plan!,row,selectionView).length,40)));
+          const cellSize = longest > 12 ? 112 : longest > 5 ? 80 : 56;
+          grid.style.gridTemplateColumns = `8rem repeat(${ids.length}, ${cellSize}px)`; grid.style.minWidth = `${128 + ids.length * cellSize}px`; grid.style.width = 'max-content';
           grid.setAttribute('role','group'); grid.setAttribute('aria-label', `${ids.length} by ${ids.length} input membership matrix. Select an output row using its label.`);
-          grid.append(document.createElement('span'));
-          ids.forEach(source => { const label = document.createElement('span'); label.textContent = `#${source}`; grid.append(label); });
+          const corner = document.createElement('span'); corner.className = 'matrix-axis-label'; corner.textContent = 'Resultado ↓ / Valor de entrada →'; grid.append(corner);
+          function labelValue(label: HTMLElement, source: number, value: string) {
+            label.classList.add('matrix-axis-label');
+            const id = document.createElement('span'), number = document.createElement('span');
+            id.className = 'matrix-source'; id.textContent = `#${source}`;
+            number.className = 'matrix-axis-value'; number.textContent = compactGridValue(value);
+            label.title = `Source #${source}: ${value}`; label.append(id,number);
+          }
+          ids.forEach(source => { const label = document.createElement('span'); label.dataset.matrixColumn = String(source); labelValue(label,source,inputs.get(source)!); grid.append(label); });
           ids.forEach(source => {
-            const label = document.createElement('button'); label.type = 'button'; label.className = 'source-select'; label.textContent = `#${source}`; label.dataset.matrixOutput = String(source);
+            const label = document.createElement('button'); label.type = 'button'; label.className = 'source-select'; label.dataset.matrixOutput = String(source);
+            labelValue(label,source,gridResultValue(plan!,rows.get(source)!,selectionView));
             label.setAttribute('aria-label',`Select source row #${source} in ${selectionView === 'square' ? 'whole-partition reference' : selectionView === 'stair' ? 'cumulative RANGE reference' : 'actual query'}`); grid.append(label);
             const info = matrixRows.find(item => Number(item.__lab_current) === source)!;
             const members = new Set(Array.from(info[membership] ?? [], Number));
             ids.forEach(input => {
               const cell = document.createElement('span'); cell.className = `window-cell${members.has(input) ? ' member' : ''}`;
               cell.dataset.matrixOutput = String(source); cell.dataset.matrixInput = String(input);
-              cell.title = `Output #${source}, input #${input}: ${members.has(input) ? 'included' : 'excluded'}`;
+              cell.textContent = compactGridValue(inputs.get(input)!);
+              cell.title = `Output #${source}, input #${input}, value ${inputs.get(input)}: ${members.has(input) ? 'included' : 'excluded (not used)'}`;
               grid.append(cell);
             });
           });
@@ -274,6 +306,7 @@ const relationships = `flowchart LR
     $('matrix-context').textContent = `Full partition: ${ids.length} input rows. Following source row #${current}; blue cells belong to that frame. ${plan.ordered ? 'The staircase follows the selected window order, including ties.' : 'Choose a window ORDER BY in the blocks to reveal a staircase.'}`;
     $('matrix-title').textContent = selectionView === 'square' ? 'Whole partition · no window ORDER BY' : selectionView === 'stair' ? 'Cumulative RANGE · window ORDER BY' : 'Selected function and frame · actual query';
     $('matrix-result').textContent = selectionView === 'actual' ? `${plan.fn} = ${display(selected[plan.resultColumn])} · ${inspected ? 'inspected outside the output limit' : 'same result as the output table'}` : plan.aggregate ? `${plan.fn} = ${display(selectionView === 'square' ? selected.__lab_square_value : selected.__lab_stair_value)} · reference frame, not the SQL output` : 'Aggregate frame comparison only; choose Ventana real for the function result';
+    $('grid-value-key').textContent = plan.countStar ? 'Cell values: 1 per input row for COUNT(*). Row labels: the count for that output row.' : plan.argument !== null ? `Cell values: ${plan.argument}, evaluated by DuckDB. Row labels: ${plan.fn} result for the selected view. Grey values are excluded from that row’s frame.` : `Cell values: the evaluated window ORDER BY keys${plan.ordered ? '' : ' (no order selected: each cell represents a row)'}. Row labels: ${selectionView === 'actual' ? plan.fn + ' result' : '— because this is only an aggregate-frame reference'}.`;
     for (const view of ['actual','square','stair']) $(`matrix-${view}`).setAttribute('aria-pressed',String(selectionView === view));
     document.querySelectorAll<HTMLElement>('[data-matrix-output]').forEach(cell => {
       const active = Number(cell.dataset.matrixOutput) === current;
@@ -293,6 +326,7 @@ const relationships = `flowchart LR
     $('editor-visual').hidden = true;
     $('editor-results').replaceChildren();
     $('visual-status').textContent = '';
+    $('visual-fallback').textContent = '';
     $('editor-status').textContent = 'Query changed. Run it to update results and animation.';
     run.disabled = false;
   }
@@ -308,7 +342,7 @@ const relationships = `flowchart LR
       table($('editor-results'), actual.columns, actual.rows);
       $('editor-status').textContent = `${actual.rows.length} row(s) returned by DuckDB.${outputLimit ? ' Output limited to 10; uncheck the limit to see all SQL results.' : ' Output limit disabled; any LIMIT in your SQL still applies.'}`;
       plan = visualQuery(sql);
-      if (!plan) { $('visual-status').textContent = 'Results only: this query is outside the supported visual scope.'; return; }
+      if (!plan) { $('visual-fallback').textContent = 'Results only: this query is outside the supported visual scope.'; return; }
       try {
         // Check before collecting partition lists: a large table must not create
         // quadratic metadata merely to discover it cannot be animated.
@@ -327,12 +361,12 @@ const relationships = `flowchart LR
         outputColumns = actual.columns;
         draw();
         table($('editor-results'), ['__lab_source', ...actual.columns], actual.rows.map((row, i) => ({...row,__lab_source:Number(data[i].__lab_current)})), undefined, [...projectedColumnInfo,{name:plan.resultColumn,expression:'Window result',roles:['result']}]);
-        $('visual-status').textContent = 'Input membership is computed by DuckDB using the same window clauses. Filled rows contribute; the outlined row is the current input. Source numbers identify input rows, not window positions.';
+        $('visual-status').textContent = 'Input membership is computed by DuckDB using the same window clauses. Blue cells belong to the selected frame; grey cells are outside it. The outlined row is the current input. Source numbers identify input rows, not window positions.';
         draw();
       } catch (error) {
         if (request !== version) return;
         data = []; $('editor-visual').hidden = true;
-        $('visual-status').textContent = `Results only: ${error instanceof Error ? error.message : String(error)}`;
+        $('visual-fallback').textContent = `Results only: ${error instanceof Error ? error.message : String(error)}`;
       }
     } catch (error) {
       if (request !== version) return;
@@ -437,10 +471,17 @@ const relationships = `flowchart LR
   figcaption { font-weight: 600; margin-bottom: .5rem; }
   .window-grid { display: grid; gap: 2px; font-size: .8rem; font-variant-numeric: tabular-nums; }
   .window-grid :global(span) { display: flex; justify-content: center; align-items: center; }
-  .window-grid :global(.window-cell) { aspect-ratio: 1; background: var(--bg-subtle); transition: background-color .3s; }
-  .window-grid :global(.member) { background: #bae6fd; }
+  .window-grid :global(.window-cell) { aspect-ratio: 1; background: var(--bg-subtle); color: var(--text-dim); padding: .25rem; overflow-wrap: anywhere; text-align: center; line-height: 1.25; transition: background-color .3s; }
+  .window-grid :global(.member) { background: #bae6fd; color: var(--text-main); font-weight: 600; }
   .window-grid :global(.scanning) { box-shadow: inset 0 2px var(--accent-blue), inset 0 -2px var(--accent-blue); }
-  .window-grid :global(.scanning.member) { background: #0284c7; }
+  .window-grid :global(.scanning.member) { background: #0284c7; color: #fff; }
+  .window-grid :global(.matrix-axis-label) { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .25rem; min-width: 0; padding: .3rem; text-align: center; overflow-wrap: anywhere; }
+  .window-grid :global(.matrix-source) { color: var(--text-muted); font-weight: 400; }
+  .window-grid :global(.matrix-axis-value) { color: var(--text-main); font-weight: 600; max-width: 100%; }
+  .grid-guide { margin: 1rem 0; padding: 1rem; background: var(--bg-subtle); border-radius: 8px; }
+  .grid-guide summary { cursor: pointer; font-weight: 600; }
+  .grid-guide p:first-of-type { margin-top: .8rem; }
+  .grid-value-key { border-left: 3px solid var(--accent-blue); padding-left: .8rem; }
   .scroll :global([data-result-source]), .window-grid :global([data-matrix-output]) { cursor: pointer; }
   .editor :global(.source-select) { font: inherit; color: var(--accent-blue); background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 5px; padding: .3rem; cursor: pointer; }
   .editor :global(.source-select:focus-visible) { outline: 3px solid var(--accent-blue); outline-offset: 2px; }

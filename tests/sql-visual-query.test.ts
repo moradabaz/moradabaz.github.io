@@ -5,6 +5,22 @@ import { blockSQL, type BlockState } from '../src/lib/sql-blocks.ts';
 import { decimalText } from '../src/lib/sql-decimal.ts';
 import { explainCalculation, type Calculation } from '../src/lib/sql-explanation.ts';
 import { projectedInputs, columnRoles } from '../src/lib/sql-projection.ts';
+import { gridInputValue, gridResultValue, compactGridValue } from '../src/lib/sql-grid-values.ts';
+test('grid values distinguish input operands, COUNT units, order keys and results', () => {
+  const sum=visualQuery('SELECT id, SUM(amount) OVER (ORDER BY id) AS total FROM sales')!;
+  const row={__lab_argument:'123.4500',total:'200.0000',__lab_square_value:'475.0000',__lab_stair_value:'200.0000'};
+  assert.equal(gridInputValue(sum,row),'123.4500');
+  assert.equal(gridResultValue(sum,row,'actual'),'200.0000');
+  assert.equal(gridResultValue(sum,row,'square'),'475.0000');
+  const count=visualQuery('SELECT COUNT(*) OVER () AS n FROM sales')!;
+  assert.equal(gridInputValue(count,{__lab_argument:null}),'1');
+  const rank=visualQuery('SELECT RANK() OVER (ORDER BY amount DESC NULLS LAST, id) AS r FROM sales')!;
+  assert.equal(gridInputValue(rank,{__lab_order_values:'["100","2"]'}),'100 · 2');
+  assert.equal(gridResultValue(rank,{r:2},'square'),'—');
+  assert.equal(gridInputValue(sum,{__lab_argument:null}),'NULL');
+  assert.equal(compactGridValue('x'.repeat(100)).length,40);
+  assert.match(rank.sql,/to_json\(\[CAST\(\(amount\) AS VARCHAR\), CAST\(\(id\) AS VARCHAR\)\]\) AS __lab_order_values/);
+});
 test('input columns follow SELECT aliases; hidden window dependencies stay out', () => {
   const plan = visualQuery('SELECT s.session_id AS session, s.capacity AS seats, SUM(s.capacity) OVER (PARTITION BY event_id ORDER BY session_ts_utc) AS total FROM event_sessions s ORDER BY session_id')!;
   const result = projectedInputs(plan,['session','seats','total'],[{source:3,full:{session_id:3,event_id:1,capacity:80,session_ts_utc:'2025-03-11',base_price_eur:85},projected:{p0:'3',p1:'80'}}]);
