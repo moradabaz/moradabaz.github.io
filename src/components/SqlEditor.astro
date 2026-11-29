@@ -51,7 +51,11 @@ const relationships = `flowchart LR
   </select>
   <p id="example-help"></p>
   <label for="sql-editor">SQL query</label>
-  <textarea id="sql-editor" rows="10" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+  <div class="sql-code-editor">
+    <pre id="sql-highlight" aria-hidden="true"></pre>
+    <textarea id="sql-editor" rows="10" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="sql-editor-help"></textarea>
+  </div>
+  <p id="sql-editor-help" class="note">SQL syntax highlighting · Ctrl+Enter or ⌘+Enter to run.</p>
   <div class="actions"><button type="button" id="editor-run" class="btn btn-primary">Run query</button><button type="button" id="editor-blocks" class="btn btn-secondary">Copy current blocks into editor</button></div>
   </div>
   <label class="output-limit"><input type="checkbox" id="output-limit" checked /> Limit output to 10 rows</label>
@@ -112,6 +116,7 @@ const relationships = `flowchart LR
   import { columnRoles, projectedInputs, type ColumnInfo } from '../lib/sql-projection';
   import { gridInputValue, gridResultValue, compactGridValue } from '../lib/sql-grid-values';
   import { explainCell } from '../lib/sql-cell-inspection';
+  import { highlightSql } from '../lib/sql-highlighting';
   const $ = (id: string) => document.getElementById(id)!;
   const workspace = document.querySelector<HTMLElement>('.editor')!;
   const dividers = [...workspace.querySelectorAll<HTMLElement>('.workspace-divider')];
@@ -182,6 +187,27 @@ const relationships = `flowchart LR
   }
   $('reset-workspace').addEventListener('click', () => { columnShare = 50; rowSizes = undefined; applyLayout(); saveLayout(); });
   const editor = $('sql-editor') as HTMLTextAreaElement;
+  const highlight = $('sql-highlight');
+  function syncHighlightScroll() {
+    highlight.scrollTop = editor.scrollTop;
+    highlight.scrollLeft = editor.scrollLeft;
+  }
+  function updateHighlight() {
+    highlight.replaceChildren(...highlightSql(editor.value).map(token => {
+      const span = document.createElement('span');
+      span.className = `sql-token-${token.kind}`;
+      span.textContent = token.text;
+      return span;
+    }), document.createTextNode('\n'));
+    syncHighlightScroll();
+  }
+  editor.addEventListener('input', updateHighlight);
+  editor.addEventListener('scroll', syncHighlightScroll);
+  new ResizeObserver(() => {
+    highlight.style.width = `${editor.clientWidth + 2}px`;
+    highlight.style.height = `${editor.clientHeight + 2}px`;
+    syncHighlightScroll();
+  }).observe(editor);
   const run = $('editor-run') as HTMLButtonElement;
   const examples = $('sql-example') as HTMLSelectElement;
   let builderMode = false, builderSQL = '', builderError = '', editorDraft = '';
@@ -470,6 +496,7 @@ const relationships = `flowchart LR
     run.disabled = false;
   }
   async function execute() {
+    updateHighlight();
     invalidate(); const request = version;
     const sql = editor.value;
     run.disabled = true; $('editor-status').textContent = 'Executing in DuckDB…';
@@ -625,6 +652,23 @@ const relationships = `flowchart LR
   select, textarea { width: 100%; padding: .8rem; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: var(--bg-card); color: var(--text-main); font: inherit; }
   textarea { font-family: var(--font-mono); font-size: .9rem; resize: vertical; line-height: 1.7; tab-size: 2; }
   textarea:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
+  .sql-code-editor { position: relative; min-height: 17rem; height: 19rem; resize: vertical; overflow: hidden; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: var(--bg-card); }
+  .sql-code-editor:focus-within { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
+  #sql-editor, #sql-highlight { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: .8rem; border: 1px solid transparent; border-radius: 0; font-family: var(--font-mono); font-size: .9rem; font-weight: 400; line-height: 1.7; letter-spacing: normal; tab-size: 2; white-space: pre; overflow-wrap: normal; word-break: normal; }
+  #sql-highlight { pointer-events: none; overflow: hidden; color: var(--text-main); background: transparent; }
+  #sql-editor { color: transparent; -webkit-text-fill-color: transparent; caret-color: var(--text-main); background: transparent; resize: none; outline: none; }
+  #sql-editor::selection { background: #bae6fd; color: #0f172a; -webkit-text-fill-color: #0f172a; }
+  #sql-highlight :global(.sql-token-keyword) { color: #1d4ed8; }
+  #sql-highlight :global(.sql-token-function) { color: #7e22ce; }
+  #sql-highlight :global(.sql-token-string) { color: #047857; }
+  #sql-highlight :global(.sql-token-identifier) { color: #9a3412; }
+  #sql-highlight :global(.sql-token-comment) { color: #64748b; }
+  #sql-highlight :global(.sql-token-number) { color: #b45309; }
+  #sql-highlight :global(.sql-token-operator) { color: #be185d; }
+  @media(forced-colors: active) {
+    #sql-highlight { display: none; }
+    #sql-editor { color: CanvasText; -webkit-text-fill-color: CanvasText; caret-color: CanvasText; }
+  }
   .actions { display: flex; flex-wrap: wrap; gap: .7rem; margin: 1rem 0; }
   .scroll { overflow-x: auto; margin-bottom: 1rem; }
   .scroll :global(table) { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
@@ -685,7 +729,7 @@ const relationships = `flowchart LR
     .query-panel { grid-column: 1; grid-row: 2; display: flex; flex-direction: column; }
     #write-controls { flex: 1; display: flex; flex-direction: column; }
     #write-controls[hidden] { display: none; }
-    #sql-editor { flex: 1; min-height: 17rem; }
+    .sql-code-editor { flex: 1; }
     .results-panel { grid-column: 3; grid-row: 2; }
     .animation-panel { grid-column: 1; grid-row: 4; }
     .matrix-panel { grid-column: 3; grid-row: 4; }

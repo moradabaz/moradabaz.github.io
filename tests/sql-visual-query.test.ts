@@ -7,6 +7,19 @@ import { explainCalculation, type Calculation } from '../src/lib/sql-explanation
 import { projectedInputs, columnRoles } from '../src/lib/sql-projection.ts';
 import { gridInputValue, gridResultValue, compactGridValue } from '../src/lib/sql-grid-values.ts';
 import { explainCell, type CellInspection } from '../src/lib/sql-cell-inspection.ts';
+import { highlightSql } from '../src/lib/sql-highlighting.ts';
+test('SQL colouring preserves exact text, quoted content and unfinished edits', () => {
+  for (const sql of [
+    `select SUM(amount) OVER (PARTITION BY "order" ORDER BY id ROWS 1 PRECEDING) AS v FROM sales WHERE amount > 1.2e-3`,
+    `-- SELECT SUM(x)\nSELECT 'it''s <script>alert(1)</script>', $$FROM <b>$$, $tag$SELECT$tag$ /* WHERE */`,
+    `SELECT 'unfinished\nstring`, `SELECT "unfinished`, `SELECT 1 /* unfinished\ncomment`,
+    `SELECT café, 你好, .5, $1, '😀'\r\nFROM sales\t`,
+  ]) assert.equal(highlightSql(sql).map(token => token.text).join(''),sql);
+  const tokens = highlightSql(`select SUM(x), 'FROM', "ORDER", 1.5e-2 -- SELECT\nFROM t`);
+  for (const [text,kind] of [['select','keyword'],['SUM','function'],["'FROM'",'string'],['"ORDER"','identifier'],['1.5e-2','number'],['-- SELECT','comment'],['FROM','keyword']]) {
+    assert.ok(tokens.some(token => token.text === text && token.kind === kind),`${text}: ${kind}`);
+  }
+});
 const cell: CellInspection = {output:2,input:1,ids:[1,2,3],members:[1,2],peers:[2],fn:'SUM',view:'actual',ordered:true,frameKind:'rows',frameClause:'ROWS BETWEEN 1 PRECEDING AND CURRENT ROW',offset:1,countStar:false,inputValue:100,inputKey:'100',outputKey:'50'};
 test('cell inspection explains concrete ROWS bounds and excluded positions', () => {
   assert.match(explainCell(cell),/positions 1–2.*inside/);
