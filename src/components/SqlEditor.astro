@@ -88,7 +88,7 @@ const relationships = `flowchart LR
       <button id="matrix-actual" type="button" class="btn btn-secondary" aria-pressed="true">Actual window</button>
     </div>
     <p id="matrix-context"></p>
-    <details class="grid-guide" id="grid-guide" open>
+    <details class="grid-guide" id="grid-guide">
       <summary>How to read the grid and animation scope</summary>
       <p class="note">Rows and columns use the same source-row numbers as the tables. Column headers show #row and its input value; row headers show #row and its window result for the selected view. Each cell repeats its column's input value. Blue cells are inside the frame; grey cells show values outside it and do not contribute. Long values are abbreviated visually; their full text is available in the header and cell tooltips.</p>
       <p class="note">The grid shows up to 12 input and output positions at a time. Page controls change the display, never the window input or its calculations. Blue cells show visible frame members; the context reports members outside this page. NULL rows can belong to a frame even though SUM, AVG and COUNT(column) ignore their values. The first two options compare aggregate frames; choose Actual window for the actual function and frame.</p>
@@ -118,7 +118,7 @@ const relationships = `flowchart LR
     <p class="grid-value-key" id="grid-value-key"></p>
     <div class="window-matrices">
       <figure><figcaption id="matrix-title">Selected function and frame · actual query</figcaption><p id="matrix-result"></p>
-       <details class="grid-guide cell-inspector" id="cell-inspector" open>
+       <details class="grid-guide cell-inspector" id="cell-inspector">
         <summary>Cell inspection</summary>
         <p id="cell-summary">Hover over a cell, or focus it and use the arrow keys.</p>
         <p id="cell-reason" role="status">Input rows are highlighted in amber; output rows in purple. Hover previews a cell without changing your selected row and pauses playback.</p>
