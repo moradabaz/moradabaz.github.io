@@ -55,6 +55,20 @@ export function narrowCourseCode(code:string) {
   return code.replace(/^(\s*\w+\s*=\s*\w+)\.groupBy\(.*$/m,'$1.select("session_id", "event_id", "capacity")');
 }
 export type Placements=Record<number,number>;
+export type ExecutorViewState={step:number;phase:number;action:boolean;predictions:Placements;running:Placements;owners:Placements;done:number[]};
+/** Source-row previews follow accepted task placement, never a permanent executor assignment. */
+export function executorPartitionViews(model:CourseModel,executor:number,state:ExecutorViewState){
+  if(!state.action)return [];
+  return model.sim.partitions.flatMap((rows,partition)=>{
+    let status='';
+    if(state.step===4){
+      if(state.running[executor]===partition)status='Running task input';
+      else if(state.predictions[executor]===partition)status='Predicted input · not dispatched';
+      else if(state.done.includes(partition)&&state.owners[partition]===executor)status='Completed task · input history';
+    }else if(state.step===5&&state.phase>=1&&(state.owners[partition]??partition%2)===executor)status=state.phase===1?'Stage 0 input · processed across task waves':'Completed Stage 0 · input history';
+    return status?[{partition,rows,status}]:[];
+  });
+}
 export function placePrediction(slots:Placements,task:number,executor:number,done:number[]=[],running:Placements={}) {
   const fail=(message:string)=>({ok:false,slots,message});
   if(!Number.isInteger(task)||task<0||task>=4||![0,1].includes(executor))return fail('Choose one of the four Stage 0 tasks and a valid executor.');

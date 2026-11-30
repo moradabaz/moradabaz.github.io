@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {courseExamples,courseModel,courseRows,parseCourse,courseResultSql,courseSourceSql,addCourseAction,addCourseFilter,narrowCourseCode,placePrediction,freeSlot,storageAnswers,executionLocations} from '../src/lib/spark-course.ts';
+import {courseExamples,courseModel,courseRows,parseCourse,courseResultSql,courseSourceSql,addCourseAction,addCourseFilter,narrowCourseCode,placePrediction,freeSlot,executorPartitionViews,storageAnswers,executionLocations} from '../src/lib/spark-course.ts';
 import {resultsAgree} from '../src/lib/spark-lab.ts';
 const records=[
   {session_id:1,event_id:1,capacity:400},{session_id:2,event_id:1,capacity:120},
@@ -8,6 +8,24 @@ const records=[
   {session_id:9,event_id:2,capacity:800},{session_id:10,event_id:2,capacity:120},
   {session_id:14,event_id:2,capacity:80},{session_id:15,event_id:2,capacity:400},
 ];
+test('executor row previews distinguish unassigned, predicted, running and completed inputs',()=>{
+  const model=courseModel(addCourseFilter(courseExamples.group),records);
+  const state={step:4,phase:0,action:false,predictions:{0:3},running:{},owners:{},done:[] as number[]};
+  assert.deepEqual(executorPartitionViews(model,0,state),[]);
+  const prediction=executorPartitionViews(model,0,{...state,action:true});assert.deepEqual(prediction[0].rows.map(r=>r.id),[4,15]);assert.match(prediction[0].status,/not dispatched/);
+  assert.deepEqual(executorPartitionViews(model,1,{...state,action:true}),[]);
+  const assigned={...state,action:true,predictions:{},running:{0:2},owners:{0:0,2:0},done:[0]};
+  const views=executorPartitionViews(model,0,assigned);assert.deepEqual(views.map(v=>v.partition),[0,2]);assert.match(views[0].status,/history/);assert.match(views[1].status,/Running/);assert.deepEqual(views[1].rows.map(r=>r.id),[3,14]);
+});
+test('data journey previews follow accepted owners and represent successive task waves, not cached inputs',()=>{
+  const model=courseModel(addCourseFilter(courseExamples.group),records);
+  const state={step:5,phase:1,action:true,predictions:{},running:{},owners:{0:1,3:0},done:[]};
+  assert.deepEqual(executorPartitionViews(model,0,{...state,phase:0}),[]);
+  const left=executorPartitionViews(model,0,state),right=executorPartitionViews(model,1,state);
+  assert.deepEqual(left.map(v=>v.partition),[2,3]);assert.deepEqual(right.map(v=>v.partition),[0,1]);assert.match(left[0].status,/task waves/);
+  assert.ok(executorPartitionViews(model,1,{...state,phase:3}).every(v=>v.status.includes('history')));
+  assert.deepEqual([...left,...right].flatMap(v=>v.rows).map(r=>r.id).sort((a,b)=>a-b),[1,2,3,4,9,10,14,15]);
+});
 test('eight lesson rows produce four two-row teaching partitions with stable source identities',()=>{
   const model=courseModel(addCourseFilter(courseExamples.group),records);
   assert.deepEqual(model.sim.partitions.map(p=>p.map(row=>row.id)),[[1,2],[9,10],[3,14],[4,15]]);
