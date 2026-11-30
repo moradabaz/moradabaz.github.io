@@ -1,0 +1,260 @@
+---
+import { sparkExamples } from '../lib/spark-lab';
+---
+<aside class="model-note"><strong>Execution is simulated. Data results are real.</strong> DuckDB checks the result on a deterministic 24-row sample from the existing ticketing database. No Spark cluster or arbitrary Python runs here. The animation uses an explicit teaching scenario, not a measured Spark execution.</aside>
+<div class="spark-top">
+  <section class="spark-panel" aria-labelledby="spark-code-title">
+    <h2 id="spark-code-title">PySpark playground</h2>
+    <label for="spark-example">Example</label>
+    <select id="spark-example"><option value="shuffle">Grouped capacity · shuffle</option><option value="narrow">Filter and select · no shuffle</option><option value="lazy">Lazy plan · no action</option><option value="orders">Paid order versions · count by customer</option></select>
+    <label for="spark-code">PySpark code</label>
+    <textarea id="spark-code" rows="8" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="spark-supported">{sparkExamples.shuffle}</textarea>
+    <details id="spark-supported"><summary>Supported code in this first version</summary><p>Use one spark.table("event_sessions") or spark.table("orders"), an optional filter, then select(...) or groupBy(...).count()/agg(F.sum(...).alias(...)). Use one assignment per line, following an example. collect() is the supported action. Remove it to explore laziness. Imports do not run Python. Joins, UDFs, multiline chains, cache and other operations are not simulated.</p></details>
+    <div class="actions"><button id="spark-build" class="btn btn-secondary" type="button">Build plan</button><button id="spark-run" class="btn btn-primary" type="button" disabled>Run action</button></div>
+    <p id="spark-status" role="status">Preparing the example…</p>
+  </section>
+  <section class="spark-panel" aria-labelledby="spark-config-title">
+    <h2 id="spark-config-title">Scenario settings</h2>
+    <div class="settings">
+      <label>Input partitions<select id="spark-inputs"><option>2</option><option selected>4</option><option>6</option><option>8</option></select></label>
+      <label>Shuffle partitions<select id="spark-buckets"><option>2</option><option selected>4</option><option>6</option><option>8</option></select></label>
+      <label>Executors<select id="spark-executors-count"><option>1</option><option selected>2</option><option>3</option></select></label>
+      <label>Cores per executor<select id="spark-cores"><option>1</option><option selected>2</option></select></label>
+    </div>
+    <p class="note">AQE off · source partitions assigned round-robin · illustrative shuffle hash. These settings control the simulation. They are not measurements from DuckDB or Spark.</p>
+    <p id="spark-source-summary"></p>
+    <div class="scenario-key"><span><i class="key-source"></i> Input partitions</span><span><i class="key-running"></i> Running task</span><span><i class="key-shuffle"></i> Shuffle data</span></div>
+    <p class="note">Try more partitions than available task slots to see work execute in waves. Compare the grouped and narrow examples to see why one needs an exchange.</p>
+  </section>
+</div>
+<div id="spark-workspace" hidden>
+  <section class="spark-panel playback" aria-labelledby="spark-playback-title">
+    <div class="section-heading"><h2 id="spark-playback-title">Execution story</h2><span id="spark-counter"></span></div>
+    <div class="actions"><button id="spark-prev" class="btn btn-secondary" type="button" disabled>Previous</button><button id="spark-play" class="btn btn-primary" type="button" disabled>Play</button><button id="spark-next" class="btn btn-secondary" type="button" disabled>Next</button><button id="spark-reset" class="btn btn-secondary" type="button">Reset execution</button><label class="speed-label">Speed<select id="spark-speed"><option value="1600">Slow</option><option value="950" selected>Normal</option><option value="450">Fast</option></select></label></div>
+    <label for="spark-timeline" class="sr-label">Execution step</label><input type="range" id="spark-timeline" min="0" max="1" value="0" disabled />
+    <div class="step-story" aria-live="polite"><h3 id="spark-step-title"></h3><p id="spark-step-detail"></p></div>
+    <p class="note">Play animates one model step at a time. No durations, bytes, disk capacity or memory usage are being measured.</p>
+  </section>
+  <div class="spark-work-grid">
+    <section class="spark-panel" aria-labelledby="spark-plan-title">
+      <h2 id="spark-plan-title">DAG and stage boundaries</h2>
+      <p id="spark-plan-summary"></p>
+      <div id="spark-dag" class="dag"></div>
+      <h3 class="subheading">Tasks in this scenario</h3>
+      <div id="spark-task-table" class="table-wrap"></div>
+    </section>
+    <section class="spark-panel cluster" aria-labelledby="spark-cluster-title">
+      <h2 id="spark-cluster-title">Driver and executors</h2>
+      <div class="driver"><h3>Driver</h3><p id="spark-driver"></p></div>
+      <div id="spark-executor-cards" class="executors"></div>
+      <p class="note">Each executor processes its assigned tasks and local blocks. The lab shows an overview; executors do not hold a global copy of every input row.</p>
+    </section>
+    <section class="spark-panel" aria-labelledby="spark-shuffle-title">
+      <h2 id="spark-shuffle-title">Follow the exchange</h2>
+      <p id="spark-shuffle-summary"></p>
+      <div id="spark-flow"></div>
+      <p class="note" id="spark-flow-help"></p>
+      <p id="spark-row-explanation" class="trace-explanation" role="status">Select an input row to trace it.</p>
+    </section>
+    <section class="spark-panel" aria-labelledby="spark-data-title">
+      <h2 id="spark-data-title">Sample data and result</h2>
+      <label for="spark-partition">Inspect input partition</label><select id="spark-partition"><option value="all">All input partitions</option></select>
+      <p class="note">Source row numbers identify this prepared sample. Select a row to trace its path. Filtered-out rows are marked explicitly.</p>
+      <div id="spark-input-table" class="table-wrap"></div>
+      <h3 class="subheading">Collected result</h3><p id="spark-result-status"></p>
+      <div id="spark-result-table" class="table-wrap"></div>
+    </section>
+  </div>
+</div>
+<script>
+  import { parseSpark, simulateSpark, sparkExamples, sparkTables, sampleSql, resultSql, resultsAgree, passes, bucket, type SparkPlan, type Simulation, type InputRow, type Config } from '../lib/spark-lab';
+  const $=(id:string)=>document.getElementById(id)!;
+  const code=$('spark-code') as HTMLTextAreaElement;
+  const run=$('spark-run') as HTMLButtonElement, build=$('spark-build') as HTMLButtonElement;
+  let plan:SparkPlan|undefined, sim:Simulation|undefined, position=0, version=0, verified=false, trace:number|undefined;
+  let oracle:{columns:string[]; rows:Record<string,any>[]} | undefined;
+  let timer:ReturnType<typeof setInterval>|undefined;
+  const text=(value:unknown)=>value==null ? 'NULL' : String(value);
+  function node<K extends keyof HTMLElementTagNameMap>(tag:K,content='',className='') {const n=document.createElement(tag);n.textContent=content;n.className=className;return n;}
+  function stop(){clearInterval(timer);timer=undefined;$('spark-play').textContent='Play';}
+  function invalidate(){stop();version++;plan=undefined;sim=undefined;verified=false;oracle=undefined;trace=undefined;position=0;run.disabled=true;build.disabled=false;$('spark-workspace').hidden=true;$('spark-source-summary').textContent='';$('spark-status').textContent='Code or settings changed. Build the plan to update the lab.';}
+  function settings():Config {return {inputs:Number(($('spark-inputs') as HTMLSelectElement).value),buckets:Number(($('spark-buckets') as HTMLSelectElement).value),executors:Number(($('spark-executors-count') as HTMLSelectElement).value),cores:Number(($('spark-cores') as HTMLSelectElement).value)};}
+  function table(target:HTMLElement,columns:string[],rows:Record<string,unknown>[],onRow?:(i:number)=>void,classify?:(i:number)=>string){
+    const t=node('table'),head=t.createTHead().insertRow();
+    columns.forEach(column=>{const th=node('th',column);th.scope='col';head.append(th);});
+    const body=t.createTBody();
+    rows.forEach((record,i)=>{const tr=body.insertRow();tr.className=classify?.(i)??'';columns.forEach((column,j)=>{const td=tr.insertCell();if(onRow&&j===0){const b=node('button',text(record[column]),'row-select');b.type='button';b.setAttribute('aria-label',`Trace source row ${record[column]}`);b.addEventListener('click',()=>onRow(i));td.append(b);}else td.textContent=text(record[column]);});});
+    target.replaceChildren(t);
+  }
+  async function buildPlan(){
+    invalidate();const request=version;build.disabled=true;$('spark-status').textContent='Preparing the sample in DuckDB…';
+    try{
+      const parsed=parseSpark(code.value);
+      const data=await (await import('../lib/sql-duckdb')).editorQuery(sampleSql(parsed),null);
+      if(request!==version)return;
+      const rows:InputRow[]=data.rows.map((row,i)=>({id:i+1,values:Object.fromEntries(Object.entries(row).map(([key,value])=>[key,value==null?null:typeof value==='bigint'?Number(value):value]))}));
+      plan=parsed;sim=simulateSpark(plan,rows,settings());
+      $('spark-partition').replaceChildren(new Option('All input partitions','all'),...sim.partitions.map((_,i)=>new Option(`Input partition ${i}`,String(i))));
+      $('spark-source-summary').textContent=`${plan.table}: ${rows.length} prepared sample rows. ${sparkTables[plan.table].description} The first 24 rows in ORDER BY ALL are used consistently for the data result and animation.`;
+      $('spark-status').textContent=plan.action ? 'Plan built. No simulated job has started. Run action to verify the result, then use Play or Next.' : 'Lazy plan only: there is no action, so no simulated tasks run. Add result.collect() and build again to trigger execution.';
+      $('spark-workspace').hidden=false;run.disabled=!plan.action;draw();
+    }catch(error){if(request===version)$('spark-status').textContent=`Cannot build this scenario: ${error instanceof Error?error.message:String(error)}`;}
+    finally{if(request===version)build.disabled=false;}
+  }
+  async function runAction(){
+    if(!plan?.action||!sim)return;stop();const request=version;verified=false;oracle=undefined;position=0;draw();run.disabled=true;$('spark-status').textContent='Checking the sample result with DuckDB…';
+    try{
+      const result=await (await import('../lib/sql-duckdb')).editorQuery(resultSql(plan),null);
+      if(request!==version)return;
+      if(!resultsAgree(sim.result,result.rows))throw new Error('The simulator and DuckDB disagree. Execution is hidden to avoid showing an incorrect result.');
+      oracle=result;verified=true;position=1;draw();$('spark-status').textContent='Sample result verified with DuckDB. Use Play or Next to follow the simulated execution.';
+    }catch(error){if(request===version){verified=false;position=0;oracle=undefined;draw();$('spark-status').textContent=`Action unavailable: ${error instanceof Error?error.message:String(error)}. Try Build plan again.`;}}
+    finally{if(request===version)run.disabled=false;}
+  }
+  function draw(){
+    if(!plan||!sim)return;const f=sim.frames[position], aggregate=plan.output.kind==='aggregate';
+    $('spark-step-title').textContent=f.title;$('spark-step-detail').textContent=f.detail;
+    $('spark-counter').textContent=`Step ${position+1} of ${sim.frames.length}`;
+    const timeline=$('spark-timeline') as HTMLInputElement;timeline.max=String(sim.frames.length-1);timeline.value=String(position);timeline.disabled=!verified;
+    ($('spark-prev') as HTMLButtonElement).disabled=!verified||position===0;($('spark-next') as HTMLButtonElement).disabled=!verified||position===sim.frames.length-1;($('spark-play') as HTMLButtonElement).disabled=!verified;
+    $('spark-plan-summary').textContent=`${position===0?'0 simulated jobs started':'1 simulated job started'} · ${aggregate?2:1} proposed stage(s) · ${sim.config.executors*sim.config.cores} task slots. ${aggregate?'Exchange separates two stages; sum/count uses map-side partial aggregation.':'Read, filter and select are pipelined in one stage; no shuffle.'}`;
+    const dag=$('spark-dag');dag.replaceChildren();
+    const stages=[{name:'Stage 0',steps:['Read prepared input',plan.filter?`Filter: ${plan.filter.column} ${plan.filter.operator} ${text(plan.filter.value)}`:'No filter',aggregate?'Partial aggregation by key':'Select columns'],active:f.kind==='map',done:f.maps===sim.config.inputs}];
+    if(aggregate)stages.push({name:'Stage 1',steps:['Fetch shuffle blocks','Merge partial aggregates','Result partitions'],active:f.kind==='reduce',done:f.reduces===sim.config.buckets});
+    stages.forEach((stage,i)=>{if(i){const exchange=node('div','Exchange · wide dependency','exchange');dag.append(exchange);}const card=node('div','','dag-stage'+(stage.active?' running':stage.done?' done':''));card.append(node('h3',stage.name));stage.steps.forEach(step=>card.append(node('p',step)));card.append(node('span',stage.active?'Running':stage.done?'Complete':'Planned'));dag.append(card);});
+    const started=position>0;
+    $('spark-driver').textContent=f.kind==='complete'?`Plan, task metadata and the ${oracle?.rows.length??0} collected result row(s). collect() has returned this action’s result to driver memory. No persisted cache was requested.`:started?`Plan, partition dependencies and task status. Completed tasks: ${f.maps+f.reduces}. The driver coordinates the tasks; final result rows have not been collected yet.`:'Logical recipe and the proposed physical scenario. No tasks submitted, no collected data. The sample preview belongs to the lab, not a simulated driver collection.';
+    const executors=$('spark-executor-cards');executors.replaceChildren();
+    for(let e=0;e<sim.config.executors;e++){
+      const active=f.running.filter(task=>task.executor===e),card=node('div','','executor'+(active.length?' running':''));card.append(node('h3',`Executor ${e}`));
+      card.append(node('p',active.length?active.map(task=>`Core ${task.slot}: S${task.stage} / P${task.partition}`).join(' · '):'Idle · no running task'));
+      card.append(node('p',active.length?'Memory: transient task buffers for the assigned partitions.':'Memory: no active working buffers modeled.'));
+      const blocks=sim.edges.filter(edge=>edge.from<f.maps&&Math.floor((edge.from%(sim!.config.executors*sim!.config.cores))/sim!.config.cores)===e).length;
+      card.append(node('p',`Local disk: ${aggregate?blocks:0} modeled shuffle block(s).`),node('p','Persisted cache: none. Memory spill: not modeled.','note'));executors.append(card);
+    }
+    const tasks:Record<string,unknown>[]=[];
+    for(let stage=0;stage<(aggregate?2:1);stage++)for(let p=0;p<(stage===0?sim.config.inputs:sim.config.buckets);p++){
+      const active=f.running.find(task=>task.stage===stage&&task.partition===p),complete=p<(stage===0?f.maps:f.reduces);
+      tasks.push({Stage:stage,Partition:p,Status:active?'Running':complete?'Complete':'Pending',Executor:active?active.executor:complete?Math.floor((p%(sim.config.executors*sim.config.cores))/sim.config.cores):'—'});
+    }
+    table($('spark-task-table'),['Stage','Partition','Status','Executor'],tasks,undefined,i=>tasks[i].Status==='Running'?'active':tasks[i].Status==='Complete'?'complete':'');
+    drawFlow();drawData();
+  }
+  function drawData(){
+    if(!plan||!sim)return;const f=sim.frames[position],filter=($('spark-partition') as HTMLSelectElement).value;
+    const input=sim.partitions.flatMap((part,p)=>part.map(row=>({row,p}))).filter(item=>filter==='all'||item.p===Number(filter)).sort((a,b)=>a.row.id-b.row.id);
+    const records=input.map(({row,p})=>({'Source row':row.id,'Input partition':p,...row.values,'Filter':passes(row,plan!.filter)?'Passes':'Filtered out'}));
+    table($('spark-input-table'),['Source row','Input partition',...sparkTables[plan.table].columns,'Filter'],records,i=>{trace=input[i].row.id;drawFlow();drawData();},i=>input[i].row.id===trace?'traced':!passes(input[i].row,plan!.filter)?'excluded':f.running.some(task=>task.stage===0&&task.partition===input[i].p)?'active':'');
+    $('spark-result-status').textContent=f.kind==='complete'?`${oracle?.rows.length??0} result rows collected. Values verified with DuckDB on exactly this sample. Display order is for inspection; no Spark ordering guarantee is implied.`:'No result has been collected. Step through execution to see the action return to the driver.';
+    if(f.kind==='complete'&&oracle)table($('spark-result-table'),oracle.columns,oracle.rows);else $('spark-result-table').replaceChildren();
+    if(trace==null){$('spark-row-explanation').textContent='Select an input row or a shuffle line to trace its path.';return;}
+    const row=sim.partitions.flat().find(row=>row.id===trace)!,p=sim.partitions.findIndex(part=>part.some(item=>item.id===trace));
+    const prefix=`Source row #${trace} starts in input partition ${p}. `;
+    const route=!passes(row,plan.filter)?'It is removed by the filter in stage 0 and contributes no output or shuffle partial.':plan.output.kind==='select'?'It passes through the narrow select in stage 0. No shuffle is needed.':`Its grouping key is ${text(row.values[plan.output.key])}. It contributes to one map-side partial aggregate, then target bucket ${bucket(row.values[plan.output.key],sim.config.buckets)}, where stage 1 merges all partials for that key.`;
+    $('spark-row-explanation').textContent=prefix+route+(position===0?' This is a preview of the planned route; no simulated task has run.':'');
+  }
+  function drawFlow(){
+    if(!sim||!plan)return;const f=sim.frames[position],aggregate=plan.output.kind==='aggregate';
+    $('spark-shuffle-summary').textContent=aggregate?`${sim.filtered.flat().length} passing source rows become ${sim.partials.flat().length} partial aggregates and ${sim.edges.length} non-empty shuffle blocks in this sample. Equal keys share a target bucket. These counts describe the scenario, not measured Spark metrics.`:'No exchange in this plan. Each input partition can filter and select independently; tasks return their projected result partitions to the driver.';
+    $('spark-flow-help').textContent=(aggregate?'Lines connect partial aggregates from map partitions to target buckets. Moving dashes illustrate reducer fetches, not network timings.':'Lines show the narrow route from each input partition to its filtered, projected result partition. No data is exchanged between partitions.')+' Select a line to trace a passing source row. Source and target previews are visible for learning before execution.';
+    const ns='http://www.w3.org/2000/svg';
+    const svg=document.createElementNS(ns,'svg'),height=Math.max(sim.config.inputs,aggregate?sim.config.buckets:sim.config.inputs)*48+52;
+    svg.setAttribute('viewBox',`0 0 800 ${height}`);svg.setAttribute('role','group');svg.setAttribute('aria-label',aggregate?'Illustrative shuffle from map partitions to target buckets':'Narrow pipeline without shuffle');
+    const make=(tag:string,attrs:Record<string,string>,content?:string)=>{const n=document.createElementNS(ns,tag);Object.entries(attrs).forEach(([key,value])=>n.setAttribute(key,value));if(content)n.textContent=content;svg.append(n);return n;};
+    make('text',{x:'18',y:'20',class:'flow-heading'},'Input partitions');make('text',{x:'612',y:'20',class:'flow-heading'},aggregate?'Shuffle buckets':'Result partitions');
+    const edges=aggregate?sim.edges:sim.partitions.map((_,from)=>({from,to:from,partials:[]}));
+    edges.forEach(edge=>{
+      const sourceIds=edge.partials.flatMap(part=>part.ids),traced=trace!=null&&(aggregate?sourceIds.includes(trace):sim!.filtered[edge.from].some(row=>row.id===trace));
+      const fetching=aggregate&&f.kind==='reduce'&&f.running.some(task=>task.partition===edge.to),ready=edge.from<f.maps;
+      const path=make('path',{d:`M 154 ${48+edge.from*48} C 355 ${48+edge.from*48}, 445 ${48+edge.to*48}, 632 ${48+edge.to*48}`,class:`flow-line${ready?' ready':''}${fetching?' fetching':''}${traced?' traced':''}`,stroke:['#0284c7','#7c3aed','#059669','#ea580c'][edge.to%4],'data-from':String(edge.from),'data-to':String(edge.to),tabindex:'0',role:'button','aria-label':aggregate?`Map partition ${edge.from} to bucket ${edge.to}: ${edge.partials.length} partial aggregates representing ${sourceIds.length} source rows. Trace a source row.`:`Input partition ${edge.from} to result partition ${edge.to}. Trace a source row.`});
+      const select=()=>{trace=sourceIds[0]??sim!.filtered[edge.from]?.[0]?.id;drawFlow();drawData();};path.addEventListener('click',select);path.addEventListener('keydown',event=>{if((event as KeyboardEvent).key==='Enter'||(event as KeyboardEvent).key===' '){event.preventDefault();select();}});
+    });
+    sim.partitions.forEach((part,p)=>{make('rect',{x:'18',y:String(32+p*48),width:'136',height:'32',rx:'7',class:'flow-source'});make('text',{x:'28',y:String(53+p*48)},`P${p} · ${part.length} rows`);});
+    for(let p=0;p<(aggregate?sim.config.buckets:sim.config.inputs);p++){
+      const count=aggregate?sim.edges.filter(edge=>edge.to===p).reduce((n,edge)=>n+edge.partials.length,0):sim.filtered[p].length;
+      make('rect',{x:'632',y:String(32+p*48),width:'150',height:'32',rx:'7',class:'flow-target'});make('text',{x:'642',y:String(53+p*48)},`${aggregate?'B':'P'}${p} · ${count} ${aggregate?'partials':'rows'}`);
+    }
+    $('spark-flow').replaceChildren(svg);
+  }
+  function play(){if(!verified||!sim)return;if(timer!==undefined){stop();return;}if(position===sim.frames.length-1)position=0;$('spark-play').textContent='Pause';timer=setInterval(()=>{if(!sim)return;position=Math.min(position+1,sim.frames.length-1);draw();if(position===sim.frames.length-1)stop();},Number(($('spark-speed') as HTMLSelectElement).value));}
+  build.addEventListener('click',()=>void buildPlan());run.addEventListener('click',()=>void runAction());
+  code.addEventListener('input',invalidate);code.addEventListener('keydown',event=>{if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();void buildPlan();}});
+  $('spark-example').addEventListener('change',()=>{code.value=sparkExamples[($('spark-example') as HTMLSelectElement).value as keyof typeof sparkExamples];void buildPlan();});
+  ['spark-inputs','spark-buckets','spark-executors-count','spark-cores'].forEach(id=>$(id).addEventListener('change',invalidate));
+  $('spark-play').addEventListener('click',play);$('spark-speed').addEventListener('change',stop);
+  $('spark-prev').addEventListener('click',()=>{if(verified){stop();position=Math.max(0,position-1);draw();}});
+  $('spark-next').addEventListener('click',()=>{if(verified&&sim){stop();position=Math.min(position+1,sim.frames.length-1);draw();}});
+  $('spark-timeline').addEventListener('input',()=>{if(verified&&sim){stop();position=Math.max(0,Math.min(Number(($('spark-timeline') as HTMLInputElement).value),sim.frames.length-1));draw();}});
+  $('spark-reset').addEventListener('click',()=>{stop();version++;position=0;verified=false;oracle=undefined;run.disabled=!plan?.action;draw();$('spark-status').textContent=plan?.action?'Execution reset. Run action again to start a new simulated job.':'Lazy plan: add an action to run tasks.';});
+  $('spark-partition').addEventListener('change',drawData);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();});window.addEventListener('pagehide',stop);
+  void buildPlan();
+</script>
+<style>
+  .model-note { padding: 1rem 1.25rem; background: #eff6ff; border: 1px solid #bfdbfe; border-left: 4px solid #0284c7; border-radius: 10px; margin-bottom: 1.5rem; }
+  .model-note strong { display: block; margin-bottom: .3rem; }
+  .spark-top,.spark-work-grid { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 1.25rem; }
+  .spark-panel { min-width: 0; border: 1px solid var(--border-color); border-radius: 12px; padding: 1.25rem; background: var(--bg-card); }
+  .spark-panel h2 { font-size: 1.3rem; margin-bottom: 1rem; }
+  label { display: block; margin: .8rem 0 .4rem; font-weight: 600; }
+  select,textarea { width: 100%; padding: .65rem; color: var(--text-main); background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 7px; font: inherit; }
+  textarea { min-height: 15rem; resize: vertical; font: .95rem/1.65 var(--font-mono); tab-size: 2; }
+  select:focus-visible,textarea:focus-visible,input:focus-visible { outline: 3px solid var(--accent-blue); outline-offset: 2px; }
+  .settings { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .5rem 1rem; }
+  .note { color: var(--text-muted); font-size: .9rem; margin: .75rem 0; }
+  .actions { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; margin: 1rem 0; }
+  button:disabled { opacity: .5; cursor: default; }
+  details { margin-top: .8rem; }
+  summary { cursor: pointer; font-weight: 600; }
+  details p { margin-top: .6rem; }
+  #spark-status { margin-top: .75rem; }
+  .scenario-key { display: flex; flex-wrap: wrap; gap: 1rem; margin: 1.5rem 0; }
+  .scenario-key span { display: flex; align-items: center; gap: .4rem; }
+  .scenario-key i { width: 14px; height: 14px; border-radius: 3px; }
+  .key-source { background: #0284c7; }.key-running { background: #ea580c; }.key-shuffle { background: #7c3aed; }
+  .playback { margin: 1.25rem 0; }
+  .section-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .75rem; }
+  .speed-label { display: flex; align-items: center; gap: .5rem; margin: 0; }
+  .speed-label select { width: auto; }
+  #spark-timeline { width: 100%; accent-color: #0284c7; }
+  .sr-label { font-size: .9rem; color: var(--text-muted); }
+  .step-story { padding: 1rem; margin-top: 1rem; border-left: 4px solid #ea580c; border-radius: 8px; background: #fff7ed; }
+  .step-story h3 { margin-bottom: .5rem; }
+  .dag { display: flex; flex-direction: column; gap: .6rem; margin-top: 1rem; }
+  .dag :global(.dag-stage) { border: 1px solid #cbd5e1; border-radius: 9px; padding: 1rem; }
+  .dag :global(.dag-stage p) { margin: .35rem 0; }
+  .dag :global(.dag-stage span) { color: var(--text-muted); }
+  .dag :global(.running), .executors :global(.running) { border-color: #ea580c; background: #fff7ed; }
+  .dag :global(.done) { border-color: #059669; background: #ecfdf5; }
+  .dag :global(.exchange) { background: #f5f3ff; color: #6d28d9; padding: .7rem 1rem; border-left: 3px solid #7c3aed; }
+  .cluster { background: #f8fafc; }
+  .driver { padding: 1rem; background: #e0f2fe; border: 1px solid #7dd3fc; border-radius: 9px; margin-bottom: 1rem; }
+  .driver h3 { margin-bottom: .4rem; }
+  .executors { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,230px),1fr)); gap: .75rem; }
+  .executors :global(.executor) { padding: 1rem; border: 1px solid var(--border-color); border-radius: 9px; background: white; }
+  .executors :global(p) { margin-top: .6rem; }
+  .subheading { margin: 1.5rem 0 .75rem; }
+  .table-wrap { overflow-x: auto; min-width: 0; margin-top: .75rem; }
+  .table-wrap :global(table) { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  .table-wrap :global(th),.table-wrap :global(td) { text-align: left; padding: .6rem; border-bottom: 1px solid var(--border-color); white-space: nowrap; }
+  .table-wrap :global(.active) { background: #fff7ed; outline: 2px solid #ea580c; outline-offset: -2px; }
+  .table-wrap :global(.complete) { background: #ecfdf5; }
+  .table-wrap :global(.excluded) { color: var(--text-muted); background: #f1f5f9; }
+  .table-wrap :global(.traced) { background: #ede9fe; outline: 2px solid #7c3aed; outline-offset: -2px; }
+  .table-wrap :global(.row-select) { font: inherit; color: #0369a1; background: transparent; padding: .25rem; border: 1px solid #cbd5e1; border-radius: 5px; cursor: pointer; }
+  #spark-flow { margin: 1rem 0; }
+  #spark-flow :global(svg) { display: block; width: 100%; min-height: 180px; }
+  #spark-flow :global(text) { fill: #0f172a; font: 16px var(--font-mono); }
+  #spark-flow :global(.flow-heading) { font: 600 17px var(--font-body,sans-serif); }
+  #spark-flow :global(.flow-source) { fill: #e0f2fe; stroke: #0284c7; }
+  #spark-flow :global(.flow-target) { fill: #f5f3ff; stroke: #7c3aed; }
+  #spark-flow :global(.flow-line) { fill: none; stroke-width: 3; opacity: .2; cursor: pointer; }
+  #spark-flow :global(.flow-line.ready) { opacity: .7; }
+  #spark-flow :global(.flow-line.fetching) { opacity: 1; stroke-dasharray: 9 5; animation: shuffle-flow .8s linear infinite; }
+  #spark-flow :global(.flow-line.traced),#spark-flow :global(.flow-line:focus-visible) { stroke-width: 6; opacity: 1; outline: none; }
+  .trace-explanation { background: #f5f3ff; padding: 1rem; border-left: 3px solid #7c3aed; border-radius: 8px; }
+  @keyframes shuffle-flow { to { stroke-dashoffset: -28; } }
+  @media(max-width: 1000px) { .spark-top,.spark-work-grid { grid-template-columns: minmax(0,1fr); } }
+  @media(max-width: 500px) { .spark-panel { padding: .9rem; }.settings { grid-template-columns: 1fr 1fr; } #spark-flow :global(svg) { min-width: 800px; } #spark-flow { overflow-x: auto; } }
+  @media(prefers-reduced-motion: reduce) { #spark-flow :global(.flow-line.fetching) { animation: none; } }
+</style>

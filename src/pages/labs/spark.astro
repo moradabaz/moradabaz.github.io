@@ -1,0 +1,38 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import SparkLab from '../../components/SparkLab.astro';
+---
+<BaseLayout title="Spark Lab | Morad Abaz" description="A visual Spark execution simulator: lazy evaluation, DAGs, tasks and shuffle, using event ticketing data.">
+  <div class="container spark-page">
+    <a href="/labs/">All labs</a>
+    <header class="lab-header">
+      <span class="badge badge-purple">Spark Pills · Interactive lab</span>
+      <h1>Follow the work behind <span class="gradient-text">PySpark</span></h1>
+      <p>Build a plan. Trigger an action. Follow partitions through tasks and a shuffle.</p>
+    </header>
+    <SparkLab />
+    <section class="reading" aria-label="Continue learning">
+      <h2>Connect the animation to Spark Pills</h2>
+      <a href="/blog/spark-pill-2-lazy-evaluation-and-dag/">Pill 2 · Lazy evaluation and DAG</a>
+      <a href="/blog/spark-pill-3-the-shuffle/">Pill 3 · The shuffle</a>
+      <a href="/blog/spark-pills/">Explore the complete series</a>
+      <details><summary>Model assumptions and sources</summary>
+        <p>This is a fixed, simplified Spark 3.5-style batch scenario with AQE disabled, no pre-existing partitioning, no cache, no retries and no modeled spills. Source partitions are assigned round-robin for teaching, and shuffle uses an illustrative hash, not Spark’s hash. Task slots are executors × cores. Animation ticks are not timings or performance predictions.</p>
+        <p>A grouped sum/count uses partial aggregation before exchange and final aggregation after exchange. The narrow select scenario has no exchange. Real physical plans, stage counts, partitioning and task placement depend on Spark configuration, data sources, optimizations and runtime statistics. Loading the DuckDB sample is lab setup; it does not demonstrate a Spark read or measure Spark I/O.</p>
+        <p>Tasks execute work. Data blocks, rather than tasks, may be stored. Shuffle files, cached partitions and memory spills are distinct; this first version models shuffle outputs only.</p>
+        <p>References: <a href="https://spark.apache.org/docs/3.5.7/cluster-overview.html">Spark cluster overview</a>, <a href="https://spark.apache.org/docs/3.5.7/rdd-programming-guide.html#shuffle-operations">shuffle operations</a>, <a href="https://spark.apache.org/docs/3.5.7/sql-performance-tuning.html#adaptive-query-execution">adaptive query execution</a>.</p>
+      </details>
+    </section>
+  </div>
+</BaseLayout>
+<style>
+  .spark-page { max-width: none; padding: 2rem clamp(1rem,2vw,3rem) 4rem; }
+  .lab-header { margin: 1rem 0 1.5rem; }
+  h1 { margin: .8rem 0; }
+  .lab-header p { color: var(--text-muted); font-size: 1.1rem; }
+  .reading { margin-top: 2rem; }
+  .reading > a { display: inline-block; margin: .5rem 1.5rem .5rem 0; }
+  .reading details { margin-top: 1rem; max-width: 110ch; }
+  .reading summary { cursor: pointer; }
+  .reading p { margin-top: 1rem; }
+</style>
