@@ -16,5 +16,6 @@ export class CoursePlayback {
   pause(){this.cancel();this.playing=false;this.changed();}
   play(){if(!this.total)return;if(this.phase===this.total){this.phase=0;this.advance(0);}this.playing=true;this.changed();this.queue();}
   next(){this.pause();if(this.phase>=this.total)return;this.phase++;this.advance(this.phase);this.changed();}
+  previous(){this.pause();if(this.phase<=0)return;this.phase--;this.advance(this.phase);this.changed();}
   setDelay(delay:number){if(![1000,2000,3000].includes(delay))return;this.delay=delay;this.changed();this.queue();}
 }
