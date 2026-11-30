@@ -9,7 +9,7 @@
     "build": "astro build",
     "preview": "astro preview",
     "test:sql-lab": "node --experimental-strip-types --test tests/sql-visual-query.test.ts",
-    "test:spark-lab": "node --experimental-strip-types --test tests/spark-lab.test.ts tests/spark-course.test.ts",
+    "test:spark-lab": "node --experimental-strip-types --test tests/spark-lab.test.ts tests/spark-course.test.ts tests/spark-code-focus.test.ts",
     "astro": "astro"
   },
   "dependencies": {

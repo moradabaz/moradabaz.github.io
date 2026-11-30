@@ -1,0 +1,9 @@
+---
+import BaseLayout from '../../../layouts/BaseLayout.astro';
+import SparkLab from '../../../components/SparkLab.astro';
+import SparkReferences from '../../../components/SparkReferences.astro';
+---
+<BaseLayout title="Spark execution playground | Spark Lab" description="Experiment with the Spark execution simulator: edit PySpark examples, configure tasks and follow the shuffle.">
+  <div class="container playground-page"><a href="/labs/spark/">All Spark labs</a><h1>Spark execution <span class="gradient-text">playground</span></h1><p class="intro">Edit a supported example and experiment with partitions, executors and task slots.</p><SparkLab /><SparkReferences /></div>
+</BaseLayout>
+<style>.playground-page { max-width: none; padding: 2rem clamp(1rem,2vw,3rem) 4rem; }h1 { margin: 1rem 0; }.intro { margin-bottom: 1.5rem; color: var(--text-muted); }</style>

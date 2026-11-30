@@ -1,0 +1,17 @@
+---
+---
+<section class="reading" aria-label="Continue learning">
+  <h2>Connect the animation to Spark Pills</h2>
+  <a href="/blog/spark-pill-2-lazy-evaluation-and-dag/">Pill 2 · Lazy evaluation and DAG</a>
+  <a href="/blog/spark-pill-3-the-shuffle/">Pill 3 · The shuffle</a>
+  <a href="/blog/spark-pills/">Explore the complete series</a>
+  <details><summary>Model assumptions and sources</summary>
+    <p>These are simplified Spark 3.5-style batch scenarios with AQE disabled, no pre-existing key partitioning, no cache, no retries and no modeled spills. The course arranges eight source rows into four teaching partitions. The playground assigns source partitions round-robin. Shuffle uses an illustrative hash, not Spark’s hash. Task slots assume one CPU per task. Animation ticks are not timings or performance predictions.</p>
+    <p>A grouped sum/count uses partial aggregation before exchange and final aggregation after exchange. The narrow select scenario has no exchange. Real physical plans, stage counts, partitioning and task placement depend on configuration, data sources, optimizations and runtime statistics. Loading the DuckDB sample is lab setup; it does not demonstrate a Spark read or measure Spark I/O.</p>
+    <p>Tasks execute work. Data blocks, rather than tasks, may be stored. Shuffle files, cached partitions and memory spills are distinct; these scenarios model shuffle outputs only.</p>
+    <p>References: <a href="https://spark.apache.org/docs/3.5.7/cluster-overview.html">Spark cluster overview</a>, <a href="https://spark.apache.org/docs/3.5.7/rdd-programming-guide.html#shuffle-operations">shuffle operations</a>, <a href="https://spark.apache.org/docs/3.5.7/sql-performance-tuning.html#adaptive-query-execution">adaptive query execution</a>.</p>
+  </details>
+</section>
+<style>
+  .reading { margin-top: 2rem; }.reading > a { display: inline-block; margin: .5rem 1.5rem .5rem 0; }.reading details { margin-top: 1rem; max-width: 110ch; }.reading summary { cursor: pointer; }.reading p { margin-top: 1rem; overflow-wrap: anywhere; }
+</style>

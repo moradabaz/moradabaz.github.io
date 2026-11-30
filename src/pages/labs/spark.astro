@@ -1,41 +1,20 @@
 ---
 import BaseLayout from '../../layouts/BaseLayout.astro';
-import SparkLab from '../../components/SparkLab.astro';
-import SparkCourse from '../../components/SparkCourse.astro';
 ---
-<BaseLayout title="Spark Lab | Morad Abaz" description="A visual Spark execution simulator: lazy evaluation, DAGs, tasks and shuffle, using event ticketing data.">
-  <div class="container spark-page">
+<BaseLayout title="Spark Lab | Morad Abaz" description="Choose a guided Spark minicourse or explore the interactive execution playground.">
+  <div class="container spark-catalog">
     <a href="/labs/">All labs</a>
-    <header class="lab-header">
-      <span class="badge badge-purple">Spark Pills · Interactive lab</span>
-      <h1>Learn Spark, <span class="gradient-text">one idea at a time</span></h1>
-      <p>Start with a guided minicourse. Then experiment in the free playground.</p>
-    </header>
-    <SparkCourse />
-    <details id="spark-free-play" class="free-play"><summary>Open the free playground</summary><p>Explore the original 24-row simulator with more tables and configuration options. This is separate from the fixed eight-row minicourse.</p><SparkLab /></details>
-    <section class="reading" aria-label="Continue learning">
-      <h2>Connect the animation to Spark Pills</h2>
-      <a href="/blog/spark-pill-2-lazy-evaluation-and-dag/">Pill 2 · Lazy evaluation and DAG</a>
-      <a href="/blog/spark-pill-3-the-shuffle/">Pill 3 · The shuffle</a>
-      <a href="/blog/spark-pills/">Explore the complete series</a>
-      <details><summary>Model assumptions and sources</summary>
-        <p>These are simplified Spark 3.5-style batch scenarios with AQE disabled, no pre-existing key partitioning, no cache, no retries and no modeled spills. The course arranges eight source rows into four teaching partitions. The free playground assigns source partitions round-robin. Shuffle uses an illustrative hash, not Spark’s hash. Task slots assume one CPU per task. Animation ticks are not timings or performance predictions.</p>
-        <p>A grouped sum/count uses partial aggregation before exchange and final aggregation after exchange. The narrow select scenario has no exchange. Real physical plans, stage counts, partitioning and task placement depend on Spark configuration, data sources, optimizations and runtime statistics. Loading the DuckDB sample is lab setup; it does not demonstrate a Spark read or measure Spark I/O.</p>
-        <p>Tasks execute work. Data blocks, rather than tasks, may be stored. Shuffle files, cached partitions and memory spills are distinct; this first version models shuffle outputs only.</p>
-        <p>References: <a href="https://spark.apache.org/docs/3.5.7/cluster-overview.html">Spark cluster overview</a>, <a href="https://spark.apache.org/docs/3.5.7/rdd-programming-guide.html#shuffle-operations">shuffle operations</a>, <a href="https://spark.apache.org/docs/3.5.7/sql-performance-tuning.html#adaptive-query-execution">adaptive query execution</a>.</p>
-      </details>
-    </section>
+    <header><span class="badge badge-purple">Spark Lab</span><h1>Choose your <span class="gradient-text">Spark experience</span></h1><p>Learn one concept at a time, or experiment with the execution simulator.</p></header>
+    <div class="spark-cards">
+      <a href="/labs/spark/planning/" class="glass-card spark-choice" data-spark-card="planning"><span class="badge">Guided minicourse · Six slides</span><h2>How Spark plans your code</h2><p>Follow your PySpark lines as the driver builds a DAG, forms stages and schedules tasks. Predict what happens, trace a row and explore memory and shuffle storage.</p><span class="card-meta">8 real sample rows · Quizzes · Drag and drop</span><strong>Start the minicourse</strong></a>
+      <a href="/labs/spark/playground/" class="glass-card spark-choice" data-spark-card="playground"><span class="badge">Free exploration</span><h2>Spark execution playground</h2><p>Use the original simulator to compare lazy plans, narrow pipelines and grouped shuffles. Change partitions, executors and cores, then inspect the execution step by step.</p><span class="card-meta">24 sample rows · Multiple tables · Configurable scenario</span><strong>Open the playground</strong></a>
+    </div>
+    <p class="catalog-note">Both experiences simulate Spark execution and verify sample results with DuckDB. They do not run a Spark cluster or arbitrary Python.</p>
+    <a href="/blog/spark-pills/">Read the Spark Pills series</a>
   </div>
 </BaseLayout>
 <style>
-  .spark-page { max-width: none; padding: 2rem clamp(1rem,2vw,3rem) 4rem; }
-  .lab-header { margin: 1rem 0 1.5rem; }
-  h1 { margin: .8rem 0; }
-  .lab-header p { color: var(--text-muted); font-size: 1.1rem; }
-  .reading { margin-top: 2rem; }
-  .free-play { margin-top: 2rem; border: 1px solid var(--border-color); padding: 1.25rem; border-radius: 12px; }.free-play > summary { font-weight: 600; cursor: pointer; }.free-play > p { margin: 1rem 0; }
-  .reading > a { display: inline-block; margin: .5rem 1.5rem .5rem 0; }
-  .reading details { margin-top: 1rem; max-width: 110ch; }
-  .reading summary { cursor: pointer; }
-  .reading p { margin-top: 1rem; }
+  .spark-catalog { max-width: 1250px; padding-block: 2.5rem 4rem; }header { margin: 1.5rem 0 2rem; }h1 { margin: .8rem 0; }header p { color: var(--text-muted); font-size: 1.1rem; }
+  .spark-cards { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1.5rem; }.spark-choice { display: flex; flex-direction: column; align-items: flex-start; gap: 1rem; padding: 2rem; text-decoration: none; color: var(--text-main); }.spark-choice h2 { font-size: 1.6rem; }.spark-choice p { flex: 1; }.spark-choice strong { color: var(--accent-blue); }.spark-choice:hover,.spark-choice:focus-visible { border-color: var(--accent-blue); }.card-meta,.catalog-note { color: var(--text-muted); }.catalog-note { margin: 2rem 0 1rem; }
+  @media(max-width: 750px) { .spark-cards { grid-template-columns: minmax(0,1fr); }.spark-choice { padding: 1.25rem; } }
 </style>
