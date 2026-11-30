@@ -198,7 +198,9 @@ import { sparkExamples } from '../lib/spark-lab';
   $('spark-reset').addEventListener('click',()=>{stop();version++;position=0;verified=false;oracle=undefined;run.disabled=!plan?.action;draw();$('spark-status').textContent=plan?.action?'Execution reset. Run action again to start a new simulated job.':'Lazy plan: add an action to run tasks.';});
   $('spark-partition').addEventListener('change',drawData);
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();});window.addEventListener('pagehide',stop);
-  void buildPlan();
+  const freePlay=document.getElementById('spark-free-play') as HTMLDetailsElement|null;
+  if(freePlay){let initialized=false;freePlay.addEventListener('toggle',()=>{if(freePlay.open&&!initialized){initialized=true;void buildPlan();}else if(!freePlay.open)stop();});}
+  else void buildPlan();
 </script>
 <style>
   .model-note { padding: 1rem 1.25rem; background: #eff6ff; border: 1px solid #bfdbfe; border-left: 4px solid #0284c7; border-radius: 10px; margin-bottom: 1.5rem; }
@@ -206,6 +208,7 @@ import { sparkExamples } from '../lib/spark-lab';
   .spark-top,.spark-work-grid { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 1.25rem; }
   .spark-panel { min-width: 0; border: 1px solid var(--border-color); border-radius: 12px; padding: 1.25rem; background: var(--bg-card); }
   .spark-panel h2 { font-size: 1.3rem; margin-bottom: 1rem; }
+  .spark-panel p { overflow-wrap: anywhere; }
   label { display: block; margin: .8rem 0 .4rem; font-weight: 600; }
   select,textarea { width: 100%; padding: .65rem; color: var(--text-main); background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 7px; font: inherit; }
   textarea { min-height: 15rem; resize: vertical; font: .95rem/1.65 var(--font-mono); tab-size: 2; }
