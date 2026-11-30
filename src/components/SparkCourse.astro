@@ -1,5 +1,6 @@
 ---
 import { courseExamples } from '../lib/spark-course';
+import SparkDistribution from './SparkDistribution.astro';
 ---
 <section class="course-intro" aria-labelledby="course-name">
   <span class="badge badge-purple">Minicourse 01 · Six guided steps</span>
@@ -20,6 +21,7 @@ import { courseExamples } from '../lib/spark-course';
   </div>
   <aside class="course-setup"><h3>A small, fixed scenario</h3><p><strong>8 sessions · 2 events</strong></p><p>4 input partitions<br />2 shuffle partitions for grouped totals<br />2 executors · 1 core each</p><p class="course-note">One CPU per task. AQE off. No existing key partitioning, cache or modeled spills. Input placement and key routing are illustrative; this is not Spark’s actual scheduler or hash.</p><p>Goal: keep sessions with enough capacity and calculate a total for each event. Later, compare this with selecting columns.</p></aside>
 </section>
+<SparkDistribution />
 <section id="course-lesson" class="course-lesson" aria-labelledby="course-slide-title" hidden>
   <header class="course-lesson-header"><div><span id="course-progress"></span><h2 id="course-slide-title" tabindex="-1"></h2></div><span id="course-job-count" class="badge"></span></header>
   <nav class="course-steps" aria-label="Minicourse steps">{['Recipe','Dependencies','Action & stages','Partitions & tasks','Scheduling','Data journey'].map((name,i)=><button type="button" data-course-step={i} aria-label={`Step ${i+1}: ${name}`}>{i+1}. {name}</button>)}</nav>
@@ -85,8 +87,9 @@ import { courseExamples } from '../lib/spark-course';
   function fly(label:string,from:DOMRect|undefined,to:HTMLElement,event?:unknown){if(reduced()||!from||step===5&&!playback.playing)return;const rect=to.getBoundingClientRect(),n=node('span',label,`course-flying-task${event!==undefined?' '+eventClass(event):''}`);document.body.append(n);n.style.left=`${from.x+from.width/2}px`;n.style.top=`${from.y+from.height/2}px`;const animation=n.animate([{transform:'translate(-50%,-50%)',opacity:1},{transform:`translate(calc(-50% + ${rect.x+rect.width/2-from.x-from.width/2}px),calc(-50% + ${rect.y+rect.height/2-from.y-from.height/2}px))`,opacity:1}],{duration:Math.min(1200,playback.delay*.6),easing:'ease-in-out'});moving.push({animation,node:n});animation.finished.then(()=>n.remove()).catch(()=>n.remove());}
   function eventClass(event:unknown){const events=[...new Set(model?.sim.partitions.flat().map(row=>row.values.event_id))].sort();return `course-event-${events.indexOf(event as number)}`;}
   function table(target:HTMLElement,columns:string[],rows:Record<string,unknown>[]){const t=node('table'),h=t.createTHead().insertRow();columns.forEach(c=>{const th=node('th',c);th.scope='col';h.append(th);});const b=t.createTBody();rows.forEach(row=>{const tr=b.insertRow();if(row.Event!==undefined)tr.className=eventClass(row.Event);columns.forEach(c=>tr.insertCell().textContent=text(row[c]));});target.replaceChildren(t);}
-  function invalidate(){stopMotion();generation++;model=undefined;action=false;verifying=false;$('course-lesson').hidden=true;$('course-resume').hidden=true;document.querySelectorAll<HTMLButtonElement>('[data-course-filter]').forEach(b=>b.disabled=false);($('course-explain') as HTMLButtonElement).disabled=false;$('course-load-status').textContent='Code changed. Explain the plan to start a fresh walkthrough.';}
-  async function prepare(target=0){
+  function invalidate(){document.dispatchEvent(new CustomEvent('spark-overview-invalidated'));stopMotion();generation++;model=undefined;action=false;verifying=false;$('course-lesson').hidden=true;$('course-resume').hidden=true;document.querySelectorAll<HTMLButtonElement>('[data-course-filter]').forEach(b=>b.disabled=false);($('course-explain') as HTMLButtonElement).disabled=false;$('course-load-status').textContent='Code changed. Explain the plan to start a fresh walkthrough.';}
+  async function prepare(target=0,overview=false){
+    document.dispatchEvent(new CustomEvent('spark-overview-invalidated'));
     stopMotion();const request=++generation;model=undefined;action=false;verifying=false;$('course-lesson').hidden=true;$('course-resume').hidden=true;($('course-explain') as HTMLButtonElement).disabled=true;$('course-load-status').textContent='Preparing eight lesson rows with DuckDB. No simulated Spark tasks are running.';
     try{
       parseCourse(code.value);
@@ -98,7 +101,8 @@ import { courseExamples } from '../lib/spark-course';
       ($('course-trace-row') as HTMLSelectElement).value=String(trace);
       document.querySelectorAll<HTMLSelectElement>('[data-storage-answer]').forEach(select=>select.value='');
       $('course-compare-feedback').textContent='';$('course-comparison').hidden=true;
-      $('course-lesson').hidden=false;$('course-resume').hidden=false;$('course-load-status').textContent='Lesson ready. Eight rows prepared; no simulated job has started.';render();scrollTo($('course-lesson'),$('course-slide-title'));animateStep();
+      $('course-lesson').hidden=overview;$('course-resume').hidden=overview;$('course-load-status').textContent=overview?'Code checked. Watch the animated overview below.':'Lesson ready. Eight rows prepared; no simulated job has started.';render();
+      if(overview)document.dispatchEvent(new CustomEvent('spark-overview-ready',{detail:{model,code:code.value}}));else{scrollTo($('course-lesson'),$('course-slide-title'));animateStep();}
     }catch(error){if(request===generation){model=undefined;$('course-lesson').hidden=true;$('course-load-status').textContent=`Cannot explain this program: ${error instanceof Error?error.message:String(error)}`;}}
     finally{if(request===generation)($('course-explain') as HTMLButtonElement).disabled=false;}
   }
@@ -234,7 +238,8 @@ import { courseExamples } from '../lib/spark-course';
   $('course-play').addEventListener('click',()=>{if(playback.playing){automatic=false;playback.pause();}else{automatic=true;playback.play();}});
   $('course-tick').addEventListener('click',()=>{automatic=false;clearFlights();playback.next();});
   $('course-speed').addEventListener('change',()=>{clearFlights();playback.setDelay(Number(($('course-speed') as HTMLSelectElement).value));});
-  $('course-explain').addEventListener('click',()=>void prepare());code.addEventListener('input',invalidate);code.addEventListener('keydown',event=>{if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();void prepare();}});
+  document.addEventListener('spark-overview-continue',()=>{if(!model)return;$('course-lesson').hidden=false;$('course-resume').hidden=false;scrollTo($('course-lesson'),$('course-slide-title'));animateStep();});
+  $('course-explain').addEventListener('click',()=>void prepare(0,true));code.addEventListener('input',invalidate);code.addEventListener('keydown',event=>{if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();void prepare(0,true);}});
   $('course-example').addEventListener('change',()=>{code.value=courseExamples[($('course-example') as HTMLSelectElement).value as keyof typeof courseExamples];invalidate();});
   document.querySelectorAll<HTMLButtonElement>('[data-course-filter]').forEach(b=>{b.addEventListener('click',()=>void addFilter());b.addEventListener('dragstart',event=>event.dataTransfer?.setData('text/plain','course-filter'));});
   const drop=$('course-filter-drop');drop.addEventListener('dragover',event=>event.preventDefault());drop.addEventListener('drop',event=>{event.preventDefault();if(event.dataTransfer?.getData('text/plain')==='course-filter')void addFilter();});drop.addEventListener('click',()=>void addFilter());drop.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();void addFilter();}});

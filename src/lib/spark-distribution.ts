@@ -1,0 +1,29 @@
+import {courseCodeLines,type CodeRole} from './spark-code-focus.ts';
+import type {CourseModel} from './spark-course.ts';
+export type ScheduleExample='waves'|'uneven';
+export type DistributionFrame={kind:'recipe'|'action'|'analyze'|'optimize'|'stages'|'partitions'|'dispatch'|'read'|'complete'|'lazy';title:string;explanation:string;roles:CodeRole[];operations:number;stages:boolean;partitioned:boolean;active:number[];done:number[];owners:Record<number,number>;loaded:Record<number,number>;row?:number;partition?:number;executor?:number;newTasks?:number[]};
+export function distributionFrames(model:CourseModel,code:string,schedule:ScheduleExample='waves'){
+  const frames:DistributionFrame[]=[];
+  let state:DistributionFrame={kind:'recipe',title:'The driver receives your code',explanation:'The source preview is external storage for this lesson. Executors have not read it.',roles:[],operations:0,stages:false,partitioned:false,active:[],done:[],owners:{},loaded:{}};
+  const add=(patch:Partial<DistributionFrame>)=>{state={...state,row:undefined,partition:undefined,executor:undefined,newTasks:undefined,...patch};frames.push({...state,active:[...state.active],done:[...state.done],owners:{...state.owners},loaded:{...state.loaded}});};
+  add({});
+  const lines=courseCodeLines(code).filter(l=>['source','filter','aggregate','select'].includes(l.role));
+  lines.forEach((line,i)=>add({kind:'recipe',operations:i+1,roles:[line.role],title:i===0?'Build the source plan':'Add a dependency to the logical plan',explanation:line.role==='source'?'spark.table describes the table scan. Its rows have not been collected or sent by the driver.':'The driver links this transformation to its input. These arrows are instructions and dependencies; no executor task has started.'}));
+  if(!model.plan.action){add({kind:'lazy',roles:lines.map(l=>l.role),title:'A recipe without an action',explanation:'No collect() appears in this program. This walkthrough stops here: no tasks are dispatched and no input rows are read. Add an action in the editor to see distribution.'});return frames;}
+  add({kind:'action',roles:['action'],title:'collect() requests a result',explanation:'An action requests execution. The driver must prepare the execution strategy before scheduling data-processing tasks.'});
+  add({kind:'analyze',roles:lines.map(l=>l.role),title:'Check columns and types',explanation:'The driver resolves the table, columns and expressions in the plan. This is planning metadata, not the driver processing every input row.'});
+  add({kind:'optimize',title:'Optimize the complete plan',explanation:'Spark considers the transformations together and chooses an execution strategy. A source may support column pruning or filter pushdown; this simulation does not claim that a specific pushdown happened.'});
+  const grouped=model.plan.output.kind==='aggregate';
+  add({kind:'stages',stages:true,roles:[grouped?'aggregate':'select'],title:'Form stages and partition tasks',explanation:grouped?'In this fixed scenario: Stage 0 reads, filters and computes local totals; an exchange separates it from Stage 1. Four source partitions require four Stage 0 tasks.':'Read, filter and select can run in one narrow stage. Four source partitions still require four tasks; there is no grouping exchange.'});
+  add({kind:'partitions',partitioned:true,roles:['source'],title:'Identify the source partitions',explanation:'These four input partitions are predefined teaching splits with two rows each. Real scan partitions depend on the source, files and configuration; equal size is not guaranteed. Input rows already belong to a partition before a task reads them.'});
+  const waves=schedule==='uneven'?[{active:[0,1],done:[],start:[0,1],slots:[0,1]},{active:[2,1],done:[0],start:[2],slots:[0]},{active:[3,1],done:[0,2],start:[3],slots:[0]}]:[{active:[0,1],done:[],start:[0,1],slots:[0,1]},{active:[2,3],done:[0,1],start:[2,3],slots:[0,1]}];
+  waves.forEach((wave,index)=>{
+    const owners={...state.owners};wave.start.forEach((p,i)=>owners[p]=wave.slots[i]);
+    add({kind:'dispatch',active:wave.active,done:wave.done,owners,newTasks:wave.start,roles:['source'],title:`Dispatch ready tasks · wave ${index+1}`,explanation:index===0?'Two free cores accept two tasks. The driver sends task instructions and partition references. The remaining partitions wait; the driver does not send all dataset rows.':schedule==='uneven'?'Executor 0 freed its slot while T1 is still running on Executor 1. It accepts the next ready task. Scheduling need not give both executors an equal total.':'The first two tasks completed. Their slots can now process P2 and P3. A partition is processed by a task, not permanently owned by an executor.'});
+    // Reveal one source row at a time inside the newly assigned partition.
+    const max=Math.max(...wave.start.map(p=>model.sim.partitions[p].length));
+    for(let i=0;i<max;i++)wave.start.forEach(p=>{const row=model.sim.partitions[p][i];if(!row)return;const loaded={...state.loaded,[p]:i+1};add({kind:'read',loaded,row:row.id,partition:p,executor:owners[p],roles:['source'],title:`Read session ${row.id} into P${p} on Executor ${owners[p]}`,explanation:`Task T${p} reads a row belonging to source partition P${p}. The row travels from storage to the task’s working buffers. This is an input read, not a hash shuffle or a persisted DataFrame cache.`});});
+  });
+  add({kind:'complete',active:[],done:[0,1,2,3],roles:['source'],title:'All four tasks have read their source partitions',explanation:schedule==='uneven'?'Executor 0 handled three partitions; Executor 1 handled one. This is a possible schedule with different task durations, not a Spark timing prediction. Input history is not cached data.':'This example happened to give two partitions to each executor. That equality is illustrative, not a scheduling guarantee. Input history is not cached data.'});
+  return frames;
+}
