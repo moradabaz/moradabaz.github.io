@@ -9,24 +9,16 @@ export const courseExamples={
   narrow:sparkExamples.narrow,
   lazy:sparkExamples.lazy,
 };
-export const courseSlides=[
-  {title:'Your code builds a recipe',objective:'Transformations change the plan. They do not submit data-processing tasks.',question:'Has adding a filter started any executor tasks?',choices:['Yes — the executors are filtering','No — it changes the plan'],answer:1,feedback:'The driver has a new instruction. The executors are still idle.',pill:'/blog/spark-pill-2-lazy-evaluation-and-dag/'},
-  {title:'Why does Spark need a DAG?',objective:'Dependencies tell Spark what must happen first and which work can run independently.',question:'Which rows should the final transformation receive?',choices:['All source rows, ignoring the filter','Rows that pass the filter, when one is present'],answer:1,feedback:'The final transformation depends on the previous operation’s output. Arrows describe dependencies, not the movement of data yet.',pill:'/blog/spark-pill-2-lazy-evaluation-and-dag/'},
-  {title:'An action turns the plan into work',objective:'Spark chooses execution operators, then forms a DAG of dependent stages.',question:'Does every line of code need its own stage?',choices:['Yes — one line, one stage','No — dependencies and execution strategy determine stages'],answer:1,feedback:'Read and filter can run with local aggregation or selection. In this grouped scenario, an exchange separates local totals from their final combination.',pill:'/blog/spark-pill-2-lazy-evaluation-and-dag/'},
-  {title:'One task processes one partition',objective:'A task applies the stage’s operations to one partition. Executors are the resources that run tasks.',question:'Four input partitions and two executors: how many Stage 0 tasks are needed?',choices:['2 tasks','4 tasks','8 tasks'],answer:1,feedback:'Four partitions produce four Stage 0 tasks in this exercise. The same operations run on different partitions; the executor count does not change that work count.',pill:'/blog/spark-pill-7-spark-ui/'},
-  {title:'The driver schedules ready tasks',objective:'Two executors × one core × one CPU per task gives two concurrent task slots in this scenario.',question:'Predict what can run now',choices:[],answer:-1,feedback:'Any two ready tasks can occupy the two free slots. A third waits. Placement is illustrative: a task does not permanently belong to an executor.',pill:'/blog/spark-pill-7-spark-ui/'},
-  {title:'Follow the data through memory, disk and network',objective:'Working buffers, shuffle storage and collected driver results serve different purposes.',question:'Where does each item belong?',choices:[],answer:-1,feedback:'Working values use task memory. Shuffle blocks are intermediate data, not automatically a spill or a persisted cache. collect() returns final results to driver memory.',pill:'/blog/spark-pill-3-the-shuffle/'},
-];
 export function parseCourse(code:string):SparkPlan {
   const plan=parseSpark(code);
-  if(plan.table!=='event_sessions' || plan.filter && (plan.filter.column!=='capacity'||typeof plan.filter.value!=='number') || plan.output.kind==='aggregate'&&(plan.output.key!=='event_id'||plan.output.fn!=='sum'||plan.output.value!=='capacity')) throw new Error('This course uses event_sessions, an optional numeric capacity filter, and either select(...) or groupBy("event_id").agg(F.sum("capacity").alias(...)). Use the free playground for other supported scenarios.');
+  if(plan.table!=='event_sessions' || plan.filter && (plan.filter.column!=='capacity'||typeof plan.filter.value!=='number') || plan.output.kind==='aggregate'&&(plan.output.key!=='event_id'||plan.output.fn!=='sum'||plan.output.value!=='capacity')) throw new Error('This lab uses event_sessions, an optional numeric capacity filter, and either select(...) or groupBy("event_id").agg(F.sum("capacity").alias(...)). Use the free playground for other supported scenarios.');
   return plan;
 }
 export function courseRows(records:Record<string,unknown>[]):InputRow[] {
-  if(records.length!==8 || new Set(records.map(row=>Number(row.session_id))).size!==8 || new Set(records.map(row=>Number(row.event_id))).size!==2) throw new Error('The eight-row teaching sample is unavailable. Retry loading the course.');
+  if(records.length!==8 || new Set(records.map(row=>Number(row.session_id))).size!==8 || new Set(records.map(row=>Number(row.event_id))).size!==2) throw new Error('The eight-row teaching sample is unavailable. Retry loading the lab.');
   return layout.map(id=>{
     const row=records.find(row=>Number(row.session_id)===id);
-    if(!row||!['session_id','event_id','capacity'].every(key=>row[key]!==null&&Number.isSafeInteger(Number(row[key])))) throw new Error('The teaching sample no longer matches this course.');
+    if(!row||!['session_id','event_id','capacity'].every(key=>row[key]!==null&&Number.isSafeInteger(Number(row[key])))) throw new Error('The teaching sample no longer matches this lab.');
     return {id,values:{session_id:id,event_id:Number(row.event_id),capacity:Number(row.capacity)}};
   });
 }

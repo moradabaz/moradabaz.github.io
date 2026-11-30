@@ -3,315 +3,54 @@ import { courseExamples } from '../lib/spark-course';
 import SparkDistribution from './SparkDistribution.astro';
 ---
 <section class="course-intro" aria-labelledby="course-name">
-  <span class="badge badge-purple">Minicourse 01 · Six guided steps</span>
-  <h2 id="course-name">Build, predict, and follow the work</h2>
-  <p>Build a small program, predict what happens, and follow the driver from a recipe to a distributed result.</p>
-  <p class="course-note">This is an educational simulation. DuckDB verifies the result on eight sessions from the existing ticketing database. The sample preview belongs to the lesson, not to the driver’s collected data.</p>
+  <span class="badge badge-purple">Interactive planning lab</span>
+  <h2 id="course-name">Write code and follow the plan</h2>
+  <p>Build a small program, then watch the driver plan it and executor tasks read their input partitions.</p>
+  <p class="course-note">This is an educational simulation. DuckDB verifies the result on eight sessions from the ticketing database. The source preview is teaching data, not the driver’s collected result.</p>
 </section>
 <section class="course-editor" id="course-editor" aria-labelledby="course-editor-title">
   <div>
     <h3 id="course-editor-title">Your small program</h3>
     <label for="course-example">Start from an example</label>
-    <select id="course-example"><option value="group">Capacity by event · add a filter as you learn</option><option value="narrow">Filter and select · no exchange</option><option value="lazy">A recipe without an action</option></select>
+    <select id="course-example"><option value="group">Capacity by event · optional filter</option><option value="narrow">Filter and select · no exchange</option><option value="lazy">A recipe without an action</option></select>
     <label for="course-code">PySpark code</label>
     <textarea id="course-code" rows="7" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="course-code-help">{courseExamples.group}</textarea>
     <p class="course-note" id="course-code-help">Use event_sessions, an optional numeric capacity filter, then select(...) or groupBy("event_id").agg(F.sum("capacity").alias(...)). collect() requests the result. Other Python is not executed. Changing the code starts a fresh walkthrough.</p>
-    <div class="course-actions"><button type="button" class="btn btn-secondary" data-course-filter draggable="true">Add filter</button><button type="button" class="btn btn-primary" id="course-explain">Explain my plan</button><button type="button" class="btn btn-secondary" id="course-resume" hidden>Return to lesson</button></div>
+    <div class="course-actions"><button type="button" class="btn btn-secondary" data-course-filter>Add filter</button><button type="button" class="btn btn-primary" id="course-explain">Explain my plan</button></div>
     <p id="course-load-status" role="status">Choose an example, then explain the plan. No simulated job has started.</p>
   </div>
-  <aside class="course-setup"><h3>A small, fixed scenario</h3><p><strong>8 sessions · 2 events</strong></p><p>4 input partitions<br />2 shuffle partitions for grouped totals<br />2 executors · 1 core each</p><p class="course-note">One CPU per task. AQE off. No existing key partitioning, cache or modeled spills. Input placement and key routing are illustrative; this is not Spark’s actual scheduler or hash.</p><p>Goal: keep sessions with enough capacity and calculate a total for each event. Later, compare this with selecting columns.</p></aside>
+  <aside class="course-setup"><h3>A small, fixed scenario</h3><p><strong>8 sessions · 2 events</strong></p><p>4 input partitions<br />2 shuffle partitions for grouped totals<br />2 executors · 1 core each</p><p class="course-note">One CPU per task. AQE off. No existing key partitioning, cache or modeled spills. Input placement and key routing are illustrative; this is not Spark’s actual scheduler or hash.</p><p>Goal: keep sessions with enough capacity and calculate a total for each event. Compare the grouped example with selecting columns.</p></aside>
 </section>
 <SparkDistribution />
-<section id="course-lesson" class="course-lesson" aria-labelledby="course-slide-title" hidden>
-  <header class="course-lesson-header"><div><span id="course-progress"></span><h2 id="course-slide-title" tabindex="-1"></h2></div><span id="course-job-count" class="badge"></span></header>
-  <nav class="course-steps" aria-label="Minicourse steps">{['Recipe','Dependencies','Action & stages','Partitions & tasks','Scheduling','Data journey'].map((name,i)=><button type="button" data-course-step={i} aria-label={`Step ${i+1}: ${name}`}>{i+1}. {name}</button>)}</nav>
-  <div class="course-actions course-navigation"><button type="button" class="btn btn-secondary" id="course-prev">Previous</button><button type="button" class="btn btn-primary" id="course-next">Next</button><button type="button" class="btn btn-secondary" id="course-replay">Replay this step</button><button type="button" class="btn btn-secondary" id="course-back">Back to code</button></div>
-  <p class="course-note">Replaying or reviewing a slide stays within the same simulated job. Placements and animation time are illustrative.</p>
-  <p id="course-objective"></p><p id="course-instruction"></p>
-  <div class="course-teaching-grid">
-  <section class="course-code-view" aria-labelledby="course-code-view-title"><div class="course-code-view-heading"><h3 id="course-code-view-title">PySpark for this step</h3><span><i class="active-key"></i>Active line <i class="related-key"></i>Related input</span></div><ol id="course-code-lines" aria-label="PySpark code with synchronized line highlighting"></ol><p id="course-code-focus" role="status"></p><div class="course-playback" aria-label="Animation playback"><label for="course-speed">Animation speed<select id="course-speed"><option value="3000">Slower · 3 seconds per step</option><option value="2000" selected>Slow · 2 seconds per step</option><option value="1000">Normal · 1 second per step</option></select></label><div class="course-actions"><button type="button" class="btn btn-secondary" id="course-previous-tick">Previous animation step</button><button type="button" class="btn btn-secondary" id="course-play">Pause</button><button type="button" class="btn btn-secondary" id="course-tick">Next animation step</button></div><p id="course-playback-status" role="status"></p></div><div class="course-activity">      <div id="course-filter-exercise" hidden><button type="button" class="btn btn-secondary" data-course-filter draggable="true">Filter</button><div id="course-filter-drop" class="course-drop" tabindex="0" role="button" aria-label="Add a filter to the plan">Drop Filter here, or choose Add to plan</div><button type="button" class="btn btn-secondary" data-course-filter>Add to plan</button></div>
-      <div id="course-dependency-exercise" hidden><button type="button" id="course-show-input" class="btn btn-secondary">Show its input</button></div>
-      <div id="course-action-exercise" hidden><button type="button" id="course-trigger" class="btn btn-primary">Trigger collect</button><p class="course-note">The walkthrough pauses after planning so you can inspect the stages before dispatching tasks.</p></div>
-      <button type="button" class="btn btn-secondary" id="course-return-action" hidden>Go to the action step</button>
-      <div id="course-schedule-exercise" hidden><p>Select a ready task, then choose a free executor slot. You can also drag a task into a slot.</p><div class="course-actions"><button type="button" id="course-check-schedule" class="btn btn-primary">Check prediction</button><button type="button" id="course-free-slot" class="btn btn-secondary">Free one slot</button><button type="button" id="course-clear-prediction" class="btn btn-secondary">Clear prediction</button></div><p class="course-note">Any valid pair of ready tasks is accepted. You are predicting available capacity, not issuing placement commands to Spark.</p></div>
-      <div id="course-data-exercise" hidden><label for="course-trace-row">Choose a source row</label><select id="course-trace-row"></select><button type="button" id="course-follow" class="btn btn-primary">Follow this row</button><p class="course-note">Tracing does not filter the lesson input. Rows that fail the filter stop contributing after the filter.</p></div>
-
-</div></section>
-    <div class="course-canvas" aria-label="Persistent driver and executor scenario">
-      <section class="course-driver"><div class="course-section-title"><h3>Driver</h3><span id="course-driver-badge"></span></div><p id="course-driver-text" aria-live="polite"></p><div id="course-recipe" class="course-recipe"></div><div id="course-planning" class="course-planning" hidden><span>Check columns and types</span><span>Optimize the plan</span><span>Choose execution operators</span></div><div id="course-collected"></div></section>
-      <section class="course-stage-area" aria-label="Stage plan"><p id="course-stage-hint"></p><div id="course-stages" class="course-stages"></div><p id="course-task-detail" class="course-note" role="status"></p></section>
-      <div id="course-ready-queue" class="course-ready-queue" aria-label="Ready task queue"></div>
-      <section class="course-executors" aria-label="Two executors">{[0,1].map(i=><div class="course-executor" id={`course-executor-${i}`}><h3>Executor {i}</h3><p>1 core · 1 task slot</p><button type="button" class="course-slot" id={`course-slot-${i}`} data-course-executor={i}>Free slot</button><p class="course-note" id={`course-executor-memory-${i}`}>No active working buffers.</p><div id={`course-executor-partitions-${i}`} class="course-partition-list"></div><p class="course-note" id={`course-executor-disk-${i}`}>No shuffle outputs produced.</p><div id={`course-executor-blocks-${i}`} class="course-block-list"></div></div>)}</section>
-      <section id="course-data-journey" class="course-data-journey" hidden><h3>Data journey</h3><p id="course-trace-identity" class="course-row-identity"></p><div class="course-route" id="course-route"></div><p id="course-route-detail" role="status"></p><p class="course-note">Working memory is not a persisted cache. A shuffle output is not automatically a memory spill. Only remote fetches cross the network.</p></section>
-      <details class="course-source"><summary>Source preview · eight prepared sessions</summary><p class="course-note">These rows are visible to you for teaching. The driver does not collect this preview. The four source partitions are arranged for this exercise, not inferred from Spark files.</p><div id="course-source-table" class="course-table"></div></details>
-    </div>
-  </div>
-    <aside class="course-sidebar">
-      <div id="course-storage-exercise" hidden><div id="course-storage-questions"><label id="course-memory-question">A total being calculated<select data-storage-answer="0"><option value="">Choose a location</option><option value="memory">Working memory</option><option value="shuffle">Shuffle storage</option><option value="driver">Driver memory</option></select></label><label id="course-shuffle-question">A block produced for the next stage<select data-storage-answer="1"><option value="">Choose a location</option><option value="memory">Working memory</option><option value="shuffle">Shuffle storage</option><option value="driver">Driver memory</option><option value="absent">Not present in this plan</option></select></label><label>The result returned by collect()<select data-storage-answer="2"><option value="">Choose a location</option><option value="memory">Working memory</option><option value="shuffle">Shuffle storage</option><option value="driver">Driver memory</option></select></label></div><button type="button" id="course-check-storage" class="btn btn-primary">Check locations</button></div>
-      <h3 id="course-question"></h3><div id="course-choices" class="course-choices"></div>
-      <p id="course-feedback" class="course-feedback" role="status"></p>
-      <button type="button" class="btn btn-secondary" id="course-show-explanation">Show explanation</button>
-      <a id="course-pill-link" href="/blog/spark-pills/">Read the supporting Spark Pill</a>
-    </aside>
-  <section id="course-finish" class="course-finish" hidden><h3>Change the plan</h3><p>Replace the grouped total with a selection of columns. Does this version still need the same exchange?</p><div class="course-actions"><button type="button" class="btn btn-secondary" data-course-compare="yes">Yes, it still needs the exchange</button><button type="button" class="btn btn-secondary" data-course-compare="no">No, it can stay within each partition</button></div><p id="course-compare-feedback" role="status"></p><div id="course-comparison" hidden><strong>Comparison preview · no new job started</strong><p>One proposed stage: read → filter (if present) → select. No exchange is required in this scenario.</p><button type="button" class="btn btn-secondary" id="course-load-narrow">Load this code in the editor</button></div><p id="course-completion" role="status"></p><button type="button" id="course-review" class="btn btn-secondary">Review remaining checks</button></section>
-</section>
 
 <script>
-  import { courseExamples,courseSlides,courseSourceSql,courseModel,parseCourse,courseResultSql,addCourseFilter,addCourseAction,narrowCourseCode,placePrediction,freeSlot,executorPartitionViews,storageAnswers,executionLocations,type CourseModel,type Placements } from '../lib/spark-course';
-  import { passes,resultsAgree,bucket } from '../lib/spark-lab';
-  import { courseCodeLines,courseCodeFocus } from '../lib/spark-code-focus';
-  import { CoursePlayback } from '../lib/course-playback';
-  const $=(id:string)=>document.getElementById(id)!;
-  const code=$('course-code') as HTMLTextAreaElement;
-  let model:CourseModel|undefined,source:Record<string,unknown>[]|undefined,step=0,generation=0,action=false,verifying=false,dependency=false,selectedTask:number|undefined;
-  let predictions:Placements={},running:Placements={},owners:Placements={},done:number[]=[],trace=1,oracle:Record<string,unknown>[]=[];
-  let answers:Record<number,number>={},messages:Record<number,string>={},ack=new Set<number>(),phases=[0,0,0,0,0,0],compared=false,recipeKey='',visibleCode='',focusedOperation:number|undefined,inspectedStage:0|1|undefined;
-  let moving:{animation:Animation;node:HTMLElement}[]=[];
-  const text=(v:unknown)=>v==null?'NULL':String(v);
-  const aggregate=()=>model?.plan.output.kind==='aggregate';
-  const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
-  function node<K extends keyof HTMLElementTagNameMap>(tag:K,value='',className=''){const n=document.createElement(tag);n.textContent=value;n.className=className;return n;}
-  const playback=new CoursePlayback(phase=>{if(!model)return;if(!playback.total){render();return;}phases[step]=phase;if(step===5&&phase>0)animateJourneyPhase(phase);else render();},renderPlayback);
-  function clearFlights(){moving.forEach(m=>{m.animation.cancel();m.node.remove();});moving=[];}
-  function stopMotion(){playback.pause();clearFlights();}
-  function renderPlayback(){
-    const button=$('course-play') as HTMLButtonElement,tick=$('course-tick') as HTMLButtonElement;
-    button.textContent=playback.playing?'Pause':playback.total&&playback.phase===playback.total?'Play again':'Play';button.disabled=!playback.total;
-    ($('course-previous-tick') as HTMLButtonElement).disabled=!playback.total||playback.phase<=0;
-    tick.disabled=!playback.total||playback.phase===playback.total;
-    $('course-playback-status').textContent=playback.total?`${playback.playing?'Playing':'Paused'} · Animation step ${playback.phase} of ${playback.total}${playback.phase===playback.total?' · Complete':''}`:'Interactive step · Use the diagram or exercise controls below.';
-    if(playback.total)moving.forEach(m=>{if(playback.playing)m.animation.play();else m.animation.pause();});
-  }
-  const autoplay=()=>!reduced()&&automatic;
-  let automatic=true;
-  function scrollTo(target:HTMLElement,focus?:HTMLElement){requestAnimationFrame(()=>{focus?.focus({preventScroll:true});const h=document.querySelector('header.header')?.getBoundingClientRect().height??0;window.scrollTo({top:Math.max(0,scrollY+target.getBoundingClientRect().top-h-16),behavior:reduced()?'instant':'smooth'});});}
-  function fly(label:string,from:DOMRect|undefined,to:HTMLElement,event?:unknown){if(reduced()||!from||step===5&&!playback.playing)return;const rect=to.getBoundingClientRect(),n=node('span',label,`course-flying-task${event!==undefined?' '+eventClass(event):''}`);document.body.append(n);n.style.left=`${from.x+from.width/2}px`;n.style.top=`${from.y+from.height/2}px`;const animation=n.animate([{transform:'translate(-50%,-50%)',opacity:1},{transform:`translate(calc(-50% + ${rect.x+rect.width/2-from.x-from.width/2}px),calc(-50% + ${rect.y+rect.height/2-from.y-from.height/2}px))`,opacity:1}],{duration:Math.min(1200,playback.delay*.6),easing:'ease-in-out'});moving.push({animation,node:n});animation.finished.then(()=>n.remove()).catch(()=>n.remove());}
-  function eventClass(event:unknown){const events=[...new Set(model?.sim.partitions.flat().map(row=>row.values.event_id))].sort();return `course-event-${events.indexOf(event as number)}`;}
-  function table(target:HTMLElement,columns:string[],rows:Record<string,unknown>[]){const t=node('table'),h=t.createTHead().insertRow();columns.forEach(c=>{const th=node('th',c);th.scope='col';h.append(th);});const b=t.createTBody();rows.forEach(row=>{const tr=b.insertRow();if(row.Event!==undefined)tr.className=eventClass(row.Event);columns.forEach(c=>tr.insertCell().textContent=text(row[c]));});target.replaceChildren(t);}
-  function invalidate(){document.dispatchEvent(new CustomEvent('spark-overview-invalidated'));stopMotion();generation++;model=undefined;action=false;verifying=false;$('course-lesson').hidden=true;$('course-resume').hidden=true;document.querySelectorAll<HTMLButtonElement>('[data-course-filter]').forEach(b=>b.disabled=false);($('course-explain') as HTMLButtonElement).disabled=false;$('course-load-status').textContent='Code changed. Explain the plan to start a fresh walkthrough.';}
-  async function prepare(target=0,overview=false){
-    document.dispatchEvent(new CustomEvent('spark-overview-invalidated'));
-    stopMotion();const request=++generation;model=undefined;action=false;verifying=false;$('course-lesson').hidden=true;$('course-resume').hidden=true;($('course-explain') as HTMLButtonElement).disabled=true;$('course-load-status').textContent='Preparing eight lesson rows with DuckDB. No simulated Spark tasks are running.';
+  import {courseExamples,courseSourceSql,courseModel,parseCourse,addCourseFilter} from '../lib/spark-course';
+  const code=document.getElementById('course-code') as HTMLTextAreaElement;
+  const example=document.getElementById('course-example') as HTMLSelectElement;
+  const explain=document.getElementById('course-explain') as HTMLButtonElement;
+  const filter=document.querySelector<HTMLButtonElement>('[data-course-filter]')!;
+  const status=document.getElementById('course-load-status')!;
+  let source:Record<string,unknown>[]|undefined,generation=0;
+  function invalidate(){generation++;document.dispatchEvent(new CustomEvent('spark-overview-invalidated'));explain.disabled=false;filter.disabled=false;status.textContent='Code changed. Choose Explain my plan to start a fresh animation.';}
+  async function prepare(){
+    const request=++generation,program=code.value;document.dispatchEvent(new CustomEvent('spark-overview-invalidated'));explain.disabled=true;status.textContent='Preparing eight sample rows with DuckDB. No simulated Spark tasks are running.';
     try{
-      parseCourse(code.value);
+      parseCourse(program);
       if(!source)source=(await (await import('../lib/sql-duckdb')).editorQuery(courseSourceSql,null)).rows;
       if(request!==generation)return;
-      model=courseModel(code.value,source);step=target;action=false;verifying=false;dependency=false;predictions={};running={};owners={};done=[];answers={};messages={};ack=new Set();phases=[0,0,0,0,0,0];oracle=[];compared=false;selectedTask=undefined;recipeKey='';visibleCode='';focusedOperation=undefined;inspectedStage=undefined;
-      trace=model.sim.filtered.flat()[0]?.id??model.sim.partitions.flat()[0].id;
-      $('course-trace-row').replaceChildren(...model.sim.partitions.flat().sort((a,b)=>a.id-b.id).map(row=>new Option(`Session ${row.id} · event ${text(row.values.event_id)}${passes(row,model!.plan.filter)?'':' · filtered out'}`,String(row.id))));
-      ($('course-trace-row') as HTMLSelectElement).value=String(trace);
-      document.querySelectorAll<HTMLSelectElement>('[data-storage-answer]').forEach(select=>select.value='');
-      $('course-compare-feedback').textContent='';$('course-comparison').hidden=true;
-      $('course-lesson').hidden=overview;$('course-resume').hidden=overview;$('course-load-status').textContent=overview?'Code checked. Watch the animated overview below.':'Lesson ready. Eight rows prepared; no simulated job has started.';render();
-      if(overview)document.dispatchEvent(new CustomEvent('spark-overview-ready',{detail:{model,code:code.value}}));else{scrollTo($('course-lesson'),$('course-slide-title'));animateStep();}
-    }catch(error){if(request===generation){model=undefined;$('course-lesson').hidden=true;$('course-load-status').textContent=`Cannot explain this program: ${error instanceof Error?error.message:String(error)}`;}}
-    finally{if(request===generation)($('course-explain') as HTMLButtonElement).disabled=false;}
+      const model=courseModel(program,source);filter.disabled=!!model.plan.filter;status.textContent='Code checked. Watch the animation below.';
+      document.dispatchEvent(new CustomEvent('spark-overview-ready',{detail:{model,code:program}}));
+    }catch(error){if(request===generation)status.textContent=`Cannot explain this program: ${error instanceof Error?error.message:String(error)}`;}
+    finally{if(request===generation)explain.disabled=false;}
   }
-  function go(target:number){if(!model)return;stopMotion();step=Math.max(0,Math.min(5,target));playback.reset(0);inspectedStage=undefined;focusedOperation=undefined;render();$('course-slide-title').focus({preventScroll:true});animateStep();}
-  function animateStep(){if(!model)return;if(step===0)playback.reset(recipe().length,autoplay());else if(step===2&&action)playPlanning();else playback.reset(0);}
-  function recipe(){if(!model)return [];return ['Read sessions',...(model.plan.filter?[`Filter ${model.plan.filter.column} ${model.plan.filter.operator} ${model.plan.filter.value}`]:[]),aggregate()?'Group by event and sum capacity':'Select columns'];}
-  function playPlanning(){stopMotion();inspectedStage=undefined;playback.reset(3,autoplay());}
-  async function trigger(){
-    if(!model||verifying)return;
-    if(!model.plan.action){const basicAnswers={...answers},basicMessages={...messages},basicChecks=new Set(ack),updated=addCourseAction(code.value);code.value=updated;await prepare(2);if(model&&code.value===updated&&model.plan.action){for(const i of [0,1]){if(basicAnswers[i]!==undefined)answers[i]=basicAnswers[i];if(basicMessages[i])messages[i]=basicMessages[i];if(basicChecks.has(i))ack.add(i);}messages[2]='collect() is now part of the program. Your recipe and dependency checks are preserved. Choose Trigger collect to request its result.';render();}return;}
-    if(action){playPlanning();return;}
-    const request=generation;verifying=true;render();messages[2]='Checking the complete eight-row lesson result with DuckDB…';render();
-    try{const result=await (await import('../lib/sql-duckdb')).editorQuery(courseResultSql(model.plan),null);if(request!==generation)return;if(!resultsAgree(model.sim.result,result.rows))throw new Error('The lesson and DuckDB disagree; no execution will be shown.');oracle=result.rows;action=true;messages[2]='collect() requested the result. This scenario starts one simulated job. The walkthrough pauses before dispatch.';playPlanning();}
-    catch(error){if(request===generation)messages[2]=`Cannot trigger the action: ${error instanceof Error?error.message:String(error)}. Retry or return to the code.`;}
-    finally{if(request===generation){verifying=false;render();}}
-  }
-  function feedbackFor(index:number){if(index===2&&!aggregate())return 'Read, filter and select can run together in one stage in this scenario. No grouping exchange is needed.';if(index===5&&!aggregate())return 'Working values use task memory. This narrow plan produces no shuffle block. collect() returns the final result to driver memory.';return courseSlides[index].feedback;}
-  function quiz(choice:number){answers[step]=choice;const correct=choice===courseSlides[step].answer;if(correct)ack.add(step);messages[step]=correct?feedbackFor(step):'Try again. Look at the plan and executor slots, or choose Show explanation.';render();}
-  function explain(){if(!model)return;ack.add(step);if(step<4)answers[step]=courseSlides[step].answer;
-    if(step===4&&action&&!Object.keys(running).length&&!done.length){predictions={0:0,1:1};checkSchedule();}
-    if(step===5){document.querySelectorAll<HTMLSelectElement>('[data-storage-answer]').forEach((select,i)=>select.value=storageAnswers(!!aggregate())[i]);}
-    messages[step]=feedbackFor(step);render();
-  }
-  function place(task:number,executor:number){if(!action){messages[4]='Trigger collect in step 3 before scheduling tasks.';render();return;}const result=placePrediction(predictions,task,executor,done,running);predictions=result.slots;messages[4]=result.message;selectedTask=undefined;render();}
-  function checkSchedule(){if(!action){messages[4]='Trigger collect in step 3 first.';render();return;}if(Object.keys(predictions).length!==2||Object.keys(running).length||done.length){messages[4]='Fill both free slots with different ready tasks. Replay this step to make a new prediction.';render();return;}stopMotion();const origins=Object.fromEntries(Object.values(predictions).map(task=>[task,$(`course-queue-task-${task}`).getBoundingClientRect()]));running={...predictions};Object.entries(running).forEach(([executor,task])=>owners[task]=Number(executor));predictions={};ack.add(4);messages[4]='One valid simulated schedule: two tasks are running and two are waiting. Another pair or placement could also be valid.';render();Object.entries(running).forEach(([executor,task])=>fly(`S0 · T${task}`,origins[task],$(`course-slot-${executor}`)));}
-  function free(){if(!action)return;stopMotion();const update=freeSlot(running,done);const origin=update.started!==undefined?document.getElementById(`course-queue-task-${update.started}`)?.getBoundingClientRect():undefined;running=update.running;done=update.done;if(update.started!==undefined&&update.executor!==undefined)owners[update.started]=update.executor;messages[4]=update.finished===undefined?'Check a prediction first, then free a running slot.':`T${update.finished} completed.${update.started!==undefined?` T${update.started} now uses the free slot on Executor ${update.executor}.`:' No ready task remains for that slot.'}`;render();if(update.started!==undefined)fly(`S0 · T${update.started}`,origin,$(`course-slot-${update.executor}`));}
-  function follow(){if(!model||!action){messages[5]='Trigger collect in step 3 before following execution.';render();return;}stopMotion();inspectedStage=undefined;messages[5]='Following one row through the same job. This does not run a new action or restrict the input.';playback.reset(4,autoplay());}
-  function animateJourneyPhase(i:number){
-    if(!model)return;clearFlights();const {row,mapper,reducer}=executionLocations(model,trace,owners);
-    const from=i===1?$('course-trace-identity'):i===3&&isGrouped()?$(`course-executor-disk-${mapper}`):$(`course-slot-${i===4?reducer:mapper}`),origin=from.getBoundingClientRect();
-    render();if(!passes(row,model.plan.filter)&&i>1){if(i===4)fly('Collected result',origin,$('course-driver-text'));return;}
-    const to=i===1?$(`course-slot-${mapper}`):i===2&&isGrouped()?$(`course-executor-disk-${mapper}`):i===3?$(`course-slot-${reducer}`):i===4?$('course-driver-text'):$('course-route');
-    if(!(i===3&&!isGrouped()))fly(i===4?'Collected result':`Session ${trace} · Event ${row.values.event_id}`,origin,to,row.values.event_id);
-  }
-  function render(){
-    if(!model)return;const slide=courseSlides[step],isAggregate=!!aggregate();
-    $('course-progress').textContent=`Step ${step+1} of 6 · ${ack.size}/6 checks explored`;$('course-slide-title').textContent=slide.title;$('course-job-count').textContent=action?step===5&&phases[5]===4?'1 simulated job · result collected':'1 simulated job · paused walkthrough':'No tasks submitted';
-    $('course-objective').textContent=slide.objective;
-    $('course-instruction').textContent=[model.plan.filter?'A filter is already in the recipe. No task has started.':'Drag Filter into the plan, or use Add to plan. Watch the recipe change while the executors stay idle.','Select the final transformation in the driver, then Show its input.','Reach collect() to inspect the proposed execution strategy. Building or inspecting a plan is distinct from dispatching tasks.','Open a Stage 0 task to see the operations it applies to one partition.','Predict what can run now. Select a task and a free slot, or drag the task into that slot.','Choose a session and Follow this row. Then classify the three storage items.'][step];
-    $('course-question').textContent=slide.question;
-    $('course-feedback').textContent=messages[step]??'';
-    document.querySelectorAll<HTMLElement>('[data-course-step]').forEach(n=>{const i=Number(n.dataset.courseStep);n.setAttribute('aria-current',i===step?'step':'false');n.classList.toggle('explored',ack.has(i));});
-    ($('course-prev') as HTMLButtonElement).disabled=step===0;($('course-next') as HTMLButtonElement).disabled=step===5;
-    ['course-filter-exercise','course-dependency-exercise','course-action-exercise','course-schedule-exercise','course-data-exercise'].forEach((id,i)=>$(id).hidden=step!==[0,1,2,4,5][i]);
-    $('course-return-action').hidden=action||step<3;
-    $('course-finish').hidden=step!==5;
-    $('course-storage-exercise').hidden=step!==5;
-    $('course-lesson').dataset.slide=String(step);
-    document.querySelector<HTMLElement>('.course-stage-area')!.hidden=step<2||step>3;
-    document.querySelector<HTMLElement>('.course-executors')!.hidden=step<3;
-    const triggerButton=$('course-trigger') as HTMLButtonElement;triggerButton.disabled=verifying;triggerButton.textContent=verifying?'Checking result…':!model.plan.action?'Add collect()':action?'Replay planning':'Trigger collect';
-    const choices=$('course-choices');choices.replaceChildren(...slide.choices.map((choice,i)=>{const b=node('button',choice,'btn btn-secondary');b.type='button';b.setAttribute('aria-pressed',String(answers[step]===i));b.addEventListener('click',()=>quiz(i));return b;}));
-    ($('course-pill-link') as HTMLAnchorElement).href=slide.pill;
-    document.querySelectorAll<HTMLButtonElement>('[data-course-filter]').forEach(b=>b.disabled=!!model!.plan.filter);
-    $('course-driver-badge').textContent=action?'Plan and task metadata':'Recipe only';
-    $('course-driver-text').textContent=step===5&&phases[5]===4&&action?`collect() returned ${oracle.length} final result row(s). Working values and intermediate blocks were processed by executor tasks.`:!action?'The driver describes the work. No tasks have been submitted, and no result has been collected.':step<=3?'The driver has requested a result and planned this scenario. Task dispatch is paused so you can inspect the dependencies.':'The driver coordinates ready tasks and tracks progress. It does not perform the distributed aggregation on all source rows.';
-    const ops=recipe(),r=$('course-recipe'),key=JSON.stringify([ops,model.plan.action]);
-    if(recipeKey!==key){r.replaceChildren();ops.forEach((operation,i)=>{const b=node('button',operation,'course-operation');b.type='button';b.dataset.operation=String(i);b.setAttribute('aria-label',`${operation}${i===ops.length-1?' · final transformation':''}`);b.addEventListener('click',()=>{if(step===1){dependency=false;focusedOperation=i;messages[1]=i===ops.length-1?'Final transformation selected. Choose Show its input.':`Selected ${operation}. Select the final transformation to trace its dependency.`;render();}});r.append(b);if(i<ops.length-1)r.append(node('span','→','course-arrow'));});r.append(node('span',model.plan.action?'collect() · action':'No action in this code','course-action-chip'));recipeKey=key;}
-    r.querySelectorAll<HTMLElement>('[data-operation]').forEach(b=>{const i=Number(b.dataset.operation);b.classList.toggle('unrevealed',step===0&&i>=phases[0]);b.classList.toggle('dependency-active',step===1&&dependency&&i<ops.length-1);});r.querySelector('.course-action-chip')?.classList.toggle('requested',action);
-    $('course-planning').hidden=!(step===2&&action);$('course-planning').querySelectorAll('span').forEach((n,i)=>n.classList.toggle('planning-active',phases[2]===i+1));
-    const stages=$('course-stages');stages.replaceChildren();
-    $('course-stage-hint').textContent=!action?'Stage and task execution will be revealed after you trigger an action.':step<2?'You are reviewing how this job’s recipe was built.':step===2&&phases[2]<3?'Checking, optimizing and choosing operators…':`${isAggregate?2:1} stage(s) in this fixed scenario. ${isAggregate?'Exchange separates local totals from their final combination.':'The narrow select stays within each input partition.'}`;
-    if(action&&step>=2&&(step!==2||phases[2]===3)){
-      const box=node('div','','course-stage');box.id='course-stage-zero';box.append(node('h4','Stage 0'),node('p',`Read → ${model.plan.filter?'filter → ':''}${isAggregate?'local totals':'select'}`));
-      if(step>=3){const tasks=node('div','','course-task-list');for(let i=0;i<4;i++){const state=step===5&&phases[5]>=2||done.includes(i)?'Complete':Object.values(running).includes(i)?'Running':'Pending';const b=node('button',`T${i} · P${i} · ${state}`,'course-task '+state.toLowerCase());b.type='button';b.addEventListener('click',()=>{stopMotion();inspectedStage=0;$('course-task-detail').textContent=`T${i} applies ${recipe().join(' → ')} to partition P${i}, containing source sessions ${model!.sim.partitions[i].map(row=>row.id).join(', ')}. It is one task containing several operations.`;renderCode();});tasks.append(b);}box.append(tasks);}stages.append(box);
-      if(isAggregate){const exchange=node('div','Exchange · regroup by event','course-exchange');stages.append(exchange);const next=node('div','','course-stage waiting');next.id='course-stage-one';next.append(node('h4','Stage 1'),node('p',step===5&&phases[5]>=3?'Fetch blocks → combine totals':'Waiting for shuffle outputs'));if(step>=3){const state=step===5&&phases[5]===4?'Complete':step===5&&phases[5]===3?'Running':'Waiting';next.append(node('p','2 target partitions · 2 tasks'));const tasks=node('div','','course-task-list');for(let i=0;i<2;i++){const b=node('button',`T${i} · B${i} · ${state}`,'course-target-task '+state.toLowerCase());b.type='button';b.addEventListener('click',()=>{stopMotion();inspectedStage=1;$('course-task-detail').textContent=`Stage 1 task T${i} processes target partition B${i}. It fetches the required map outputs and combines totals. Before those outputs are ready, this task waits; it is not dispatched early.`;renderCode();});tasks.append(b);}next.append(tasks);}stages.append(next);}
-    }
-    if(step!==3)$('course-task-detail').textContent='';
-    renderQueue();renderExecutors();renderExecutorData();renderJourney();
-    $('course-collected').replaceChildren();if(step===5&&phases[5]===4&&action){const columns=model.plan.output.kind==='aggregate'?[model.plan.output.key,model.plan.output.alias]:model.plan.output.columns;table($('course-collected'),columns,oracle);}
-    const sourceRows=model.sim.partitions.flatMap((part,p)=>part.map(row=>({'Session':row.id,'Event':row.values.event_id,'Capacity':row.values.capacity,'Partition':`P${p}`,'Filter':passes(row,model!.plan.filter)?'Passes':'Filtered out'}))).sort((a,b)=>a.Session-b.Session);
-    table($('course-source-table'),['Session','Event','Capacity','Partition','Filter'],sourceRows);
-    const complete=ack.size===6&&action&&phases[5]===4;
-    $('course-completion').textContent=complete?'Course complete. You followed a recipe through stages, tasks and a collected result.':`You have explored ${ack.size} of 6 checkpoints.${!action?' Trigger an action to explore execution.':phases[5]<4?' Follow a row to finish the data journey.':''}`;
-    ($('course-review') as HTMLButtonElement).disabled=complete;
-    $('course-shuffle-question').firstChild!.textContent=isAggregate?'A block produced for the next stage':'A shuffle block in this narrow plan';
-    $('course-memory-question').firstChild!.textContent=isAggregate?'A total being calculated':'A selected row being processed';
-    renderCode();renderPlayback();
-  }
-  function renderCode(){
-    if(!model)return;const lines=courseCodeLines(code.value),list=$('course-code-lines');
-    if(visibleCode!==code.value){list.replaceChildren(...lines.map(line=>{const li=node('li');li.dataset.line=String(line.number);li.dataset.role=line.role;const number=node('span',String(line.number),'course-line-number');number.setAttribute('aria-hidden','true');li.append(number,node('code',line.text||' '));return li;}));visibleCode=code.value;}
-    const row=model.sim.partitions.flat().find(row=>row.id===trace);
-    const focus=courseCodeFocus(lines,{step,phase:phases[step],action,dependency,operation:focusedOperation,stage:inspectedStage,passes:row?passes(row,model.plan.filter):true});
-    list.querySelectorAll<HTMLElement>('li').forEach(li=>{const current=focus.active.includes(Number(li.dataset.line));li.classList.toggle('current-line',current);li.classList.toggle('related-line',focus.related.includes(Number(li.dataset.line)));if(current)li.setAttribute('aria-current','true');else li.removeAttribute('aria-current');});
-    const caption=`${focus.active.length===1?'Line':'Lines'} ${focus.active.join(', ')||'—'} · ${focus.explanation}`;if($('course-code-focus').textContent!==caption)$('course-code-focus').textContent=caption;
-    const operations=lines.filter(line=>['source','filter','aggregate','select'].includes(line.role));
-    $('course-recipe').querySelectorAll<HTMLElement>('[data-operation]').forEach(b=>b.classList.toggle('code-linked',focus.active.includes(operations[Number(b.dataset.operation)]?.number)));
-    $('course-recipe').querySelector('.course-action-chip')?.classList.toggle('code-linked',lines.some(line=>line.role==='action'&&focus.active.includes(line.number)));
-    document.getElementById('course-stage-zero')?.classList.toggle('code-linked-stage',inspectedStage===0||inspectedStage===undefined&&([3,4].includes(step)||step===2&&phases[2]===3||step===5&&[1,2].includes(phases[5])));
-    document.getElementById('course-stage-one')?.classList.toggle('code-linked-stage',inspectedStage===1||inspectedStage===undefined&&(step===2&&phases[2]===3||step===5&&phases[5]===3));
-  }
-  function renderQueue(){const q=$('course-ready-queue');q.replaceChildren();if(step!==4||!action)return;q.append(node('strong','Ready task queue'));for(let task=0;task<4;task++)if(!done.includes(task)&&!Object.values(running).includes(task)){const b=node('button',`Stage 0 · T${task} · P${task} · ${model!.sim.partitions[task].length} rows`,'course-ready-task'+(selectedTask===task?' selected':''));b.type='button';b.id=`course-queue-task-${task}`;b.draggable=true;b.setAttribute('aria-pressed',String(selectedTask===task));b.addEventListener('click',()=>{selectedTask=task;messages[4]=`T${task} selected. Choose a free executor slot.`;render();$(`course-queue-task-${task}`).focus({preventScroll:true});});b.addEventListener('dragstart',e=>{e.dataTransfer?.setData('text/plain',String(task));if(e.dataTransfer)e.dataTransfer.effectAllowed='move';});q.append(b);}}
-  function renderExecutors(){if(!model)return;for(let e=0;e<2;e++){const slot=$(`course-slot-${e}`) as HTMLButtonElement;const task=running[e],predicted=predictions[e],flow=step===5&&action,phase=phases[5];slot.textContent=step===4?(task!==undefined?`S0 · T${task} · Running`:predicted!==undefined?`Prediction: T${predicted}`:'Free slot'):flow&&phase===1?`Stage 0 · working on input partitions`:flow&&phase===3?isGrouped()?'Stage 1 · fetching / combining':'Result partition ready':'Idle · no running task';slot.classList.toggle('occupied',step===4&&task!==undefined||flow&&[1,3].includes(phase));slot.classList.toggle('predicted',step===4&&predicted!==undefined);slot.disabled=step!==4||!action;slot.setAttribute('aria-label',`Executor ${e}: ${slot.textContent}${step===4?'. Place selected task here.':''}`);
-      $(`course-executor-memory-${e}`).textContent=(flow&&[1,3].includes(phase)||step===4&&task!==undefined)?'Working memory: transient task buffers. No persisted cache.':'No active working buffers shown.';
-      const blocks=isGrouped()?model.sim.edges.filter(edge=>(flow&&phase>=2||step===4&&done.includes(edge.from))&&(owners[edge.from]??edge.from%2)===e).length:0;$(`course-executor-disk-${e}`).textContent=blocks?`Local shuffle storage: ${blocks} intermediate data block(s). Persisted cache: none.`:'No shuffle outputs shown in this view.';}}
-  function renderExecutorData(){
-    if(!model)return;
-    for(let e=0;e<2;e++){
-      const target=$(`course-executor-partitions-${e}`),views=executorPartitionViews(model,e,{step,phase:phases[5],action,predictions,running,owners,done});target.replaceChildren();
-      if(!views.length)target.append(node('p',!action||step<4?'No input assigned. Tasks have not been dispatched.':step===4?'No partition assigned to this slot yet.':'Follow a row to reveal the task inputs.','course-note'));
-      else {
-        target.append(node('p','Source-row previews for these tasks. Completed inputs are history, not a retained DataFrame cache.','course-note'));
-        views.forEach(view=>{
-          const history=view.status.includes('history'),card=history?node('details','','course-partition'):node('section','','course-partition');card.dataset.executorPartition=String(view.partition);card.append(node(history?'summary':'h4',`P${view.partition} · ${view.rows.length} input rows${history?' · completed input history':''}`),node('p',view.status,'course-partition-status'));
-          const data=node('div','','course-partition-table');table(data,['session_id','event_id','capacity'],view.rows.map(row=>row.values));
-          data.querySelectorAll('tbody tr').forEach((tr,i)=>{const row=view.rows[i];tr.setAttribute('data-source-id',String(row.id));tr.classList.toggle('course-filtered-row',!passes(row,model!.plan.filter));tr.classList.toggle('course-traced-row',step===5&&row.id===trace);if(!passes(row,model!.plan.filter)){tr.setAttribute('data-filtered','true');tr.setAttribute('aria-label',`Session ${row.id}: filtered out, no contribution`);}});
-          card.append(data);if(model!.plan.filter)card.append(node('p',`${view.rows.filter(row=>passes(row,model!.plan.filter)).length} rows pass the filter. Grey rows stop at the filter.`,'course-note'));target.append(card);
-        });
-      }
-      const blocks=$(`course-executor-blocks-${e}`);blocks.replaceChildren();
-      if(!action||!(step===5&&phases[5]>=2||step===4&&done.length))continue;
-      if(model.plan.output.kind==='aggregate'){
-        const output=model.plan.output;
-        const local=model.sim.edges.filter(edge=>(step===5||done.includes(edge.from))&&(owners[edge.from]??edge.from%2)===e);
-        if(local.length){blocks.append(node('h4','Local shuffle blocks · intermediate data'));for(const edge of local){const card=node('section','','course-shuffle-block');card.dataset.shuffleFrom=String(edge.from);card.dataset.shuffleTo=String(edge.to);card.append(node('strong',`P${edge.from} → B${edge.to}`));const data=node('div','','course-partition-table');table(data,[output.key,'partial_sum'],edge.partials.map(part=>({[output.key]:part.key,partial_sum:part.value})));card.append(data);blocks.append(card);}}
-        if(step===5&&phases[5]>=3){const result=model.sim.result.filter(row=>bucket(row[output.key],2)%2===e);blocks.append(node('h4',`Stage 1 · B${e} · ${phases[5]===4?'result returned to driver':'combined result'}`));const data=node('div','','course-partition-table');table(data,[output.key,output.alias],result);blocks.append(data);}
-      }else {
-        const output=model.plan.output;blocks.append(node('h4','Projected result partitions · no shuffle'));
-        const rows=model.sim.filtered.flatMap((part,p)=>(step===5||done.includes(p))&&(owners[p]??p%2)===e?part.map(row=>row.values):[]);const data=node('div','','course-partition-table');table(data,output.columns,rows);blocks.append(data);
-      }
-    }
-  }
-  const isGrouped=()=>!!aggregate();
-  function renderJourney(){if(!model)return;const phase=phases[5],{row,partition:p,destination:target,remote}=executionLocations(model,trace,owners),passesFilter=passes(row,model.plan.filter);
-    $('course-data-journey').hidden=step!==5;
-    $('course-trace-identity').textContent=`Session ${trace} · Event ${text(row.values.event_id)} · Capacity ${text(row.values.capacity)} · P${p}`;$('course-trace-identity').className=`course-row-identity ${eventClass(row.values.event_id)}`;
-    const labels=isGrouped()?['Read input / working memory','Local shuffle storage',remote?'Network fetch':'Local block fetch','Collected result / driver memory']:['Read input / working memory','Projected result partitions','No exchange required','Collected result / driver memory'];
-    const route=$('course-route');route.replaceChildren(...labels.map((label,i)=>node('span',label,'course-route-stop'+(phase===i+1?' active':phase>i+1?' complete':''))));
-    $('course-route-detail').textContent=!action?'Trigger an action in step 3 to follow execution.':phase===0?`Session ${trace} belongs to event ${text(row.values.event_id)} in P${p}. Choose Follow this row. Showing the source preview has not collected it on the driver.`:phase===1?`The task reads P${p} and applies ${model.plan.filter?'the capacity filter':'the requested transformation'}. ${passesFilter?'This row contributes using transient working memory.':'This row fails the filter and stops here; the other input rows still run.'}`:phase===2?isGrouped()?passesFilter?`Session ${trace} contributes to a local total for event ${text(row.values.event_id)}. Its shuffle block is destined for bucket ${target}. These are intermediate data, not a persisted DataFrame cache or an automatic spill.`:'No shuffle contribution is produced by this filtered-out row. Other passing rows can still produce blocks.':'The selected columns form result partitions. This narrow plan writes no shuffle outputs.':phase===3?isGrouped()?passesFilter?`The task for bucket ${target} combines partial totals for event ${text(row.values.event_id)}. The traced block ${remote?'crosses the network between different modeled executors':'is fetched locally on the same modeled executor'}. Other needed blocks may have other locations.`:'This filtered-out row has no block to fetch. The rest of the grouped calculation still completes.':'The result partitions are ready to return. No exchange between partitions was required.':`collect() returns ${oracle.length} verified result row(s) to driver memory. Tracing session ${trace} did not change the query’s input or result.`;
-  }
-  async function addFilter(){try{const updated=addCourseFilter(code.value);if(updated===code.value){if(model){messages[0]='The filter is already in the recipe; it still has not submitted a task.';render();}else $('course-load-status').textContent='This program already has a filter. Choose Explain my plan to inspect it.';return;}code.value=updated;if(model)await prepare(0);else $('course-load-status').textContent='Filter added to the code. Choose Explain my plan.';}catch(error){$('course-load-status').textContent=error instanceof Error?error.message:String(error);}}
-  $('course-play').addEventListener('click',()=>{if(playback.playing){automatic=false;playback.pause();}else{automatic=true;playback.play();}});
-  $('course-previous-tick').addEventListener('click',()=>{automatic=false;inspectedStage=undefined;focusedOperation=undefined;clearFlights();playback.previous();});
-  $('course-tick').addEventListener('click',()=>{automatic=false;inspectedStage=undefined;focusedOperation=undefined;clearFlights();playback.next();});
-  $('course-speed').addEventListener('change',()=>{clearFlights();playback.setDelay(Number(($('course-speed') as HTMLSelectElement).value));});
-  document.addEventListener('spark-overview-continue',()=>{if(!model)return;$('course-lesson').hidden=false;$('course-resume').hidden=false;scrollTo($('course-lesson'),$('course-slide-title'));animateStep();});
-  $('course-explain').addEventListener('click',()=>void prepare(0,true));code.addEventListener('input',invalidate);code.addEventListener('keydown',event=>{if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();void prepare(0,true);}});
-  $('course-example').addEventListener('change',()=>{code.value=courseExamples[($('course-example') as HTMLSelectElement).value as keyof typeof courseExamples];invalidate();});
-  document.querySelectorAll<HTMLButtonElement>('[data-course-filter]').forEach(b=>{b.addEventListener('click',()=>void addFilter());b.addEventListener('dragstart',event=>event.dataTransfer?.setData('text/plain','course-filter'));});
-  const drop=$('course-filter-drop');drop.addEventListener('dragover',event=>event.preventDefault());drop.addEventListener('drop',event=>{event.preventDefault();if(event.dataTransfer?.getData('text/plain')==='course-filter')void addFilter();});drop.addEventListener('click',()=>void addFilter());drop.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();void addFilter();}});
-  document.querySelectorAll<HTMLElement>('[data-course-step]').forEach(b=>b.addEventListener('click',()=>go(Number(b.dataset.courseStep))));
-  $('course-prev').addEventListener('click',()=>go(step-1));$('course-next').addEventListener('click',()=>go(step+1));$('course-back').addEventListener('click',()=>{stopMotion();scrollTo($('course-editor'),code);});
-  $('course-resume').addEventListener('click',()=>scrollTo($('course-lesson'),$('course-slide-title')));
-  $('course-replay').addEventListener('click',()=>{stopMotion();inspectedStage=undefined;focusedOperation=undefined;if(step===4){predictions={};running={};owners={};done=[];phases[5]=0;messages[4]='Replaying scheduling within the same job. Make another prediction.';}if(step===5)follow();else{render();animateStep();}});
-  $('course-show-input').addEventListener('click',()=>{dependency=true;focusedOperation=recipe().length-1;messages[1]='The final transformation needs the preceding operation’s output. These arrows are dependencies, not rows moving between machines.';render();});
-  $('course-trigger').addEventListener('click',()=>void trigger());$('course-return-action').addEventListener('click',()=>go(2));$('course-show-explanation').addEventListener('click',explain);
-  document.querySelectorAll<HTMLElement>('[data-course-executor]').forEach(slot=>{const e=Number(slot.dataset.courseExecutor);slot.addEventListener('click',()=>{if(selectedTask===undefined){messages[4]='Select a ready task first, then choose a free slot.';render();}else place(selectedTask,e);});const zone=$(`course-executor-${e}`);zone.addEventListener('dragover',event=>{if(step===4&&action)event.preventDefault();});zone.addEventListener('drop',event=>{event.preventDefault();const value=event.dataTransfer?.getData('text/plain')??'';if(step===4&&action&&/^[0-3]$/.test(value))place(Number(value),e);});});
-  $('course-check-schedule').addEventListener('click',checkSchedule);$('course-free-slot').addEventListener('click',free);$('course-clear-prediction').addEventListener('click',()=>{predictions={};messages[4]='Prediction cleared. Running tasks, if any, keep their slots.';render();});
-  $('course-trace-row').addEventListener('change',()=>{stopMotion();inspectedStage=undefined;trace=Number(($('course-trace-row') as HTMLSelectElement).value);phases[5]=0;playback.reset(0);render();});$('course-follow').addEventListener('click',follow);
-  $('course-check-storage').addEventListener('click',()=>{const expected=storageAnswers(!!aggregate()),actual=[...document.querySelectorAll<HTMLSelectElement>('[data-storage-answer]')].map(n=>n.value);if(expected.every((value,i)=>value===actual[i])){ack.add(5);messages[5]=feedbackFor(5);}else messages[5]='Try again: distinguish task working memory, intermediate shuffle storage, and the final result on the driver. Show explanation can reveal the locations.';render();});
-  document.querySelectorAll<HTMLElement>('[data-course-compare]').forEach(b=>b.addEventListener('click',()=>{compared=b.dataset.courseCompare==='no';$('course-compare-feedback').textContent=compared?'Correct. Changing the work changes the execution plan. This narrow scenario does not need the grouping exchange.':'A select can process its own input partition independently. Try again or inspect the narrow example in the editor.';$('course-comparison').hidden=!compared;}));
-  $('course-load-narrow').addEventListener('click',()=>{code.value=narrowCourseCode(code.value);($('course-example') as HTMLSelectElement).value='narrow';invalidate();scrollTo($('course-editor'),code);});
-  $('course-review').addEventListener('click',()=>{if(!action){go(2);return;}const next=courseSlides.findIndex((_,i)=>!ack.has(i));go(next<0?5:next);});
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)stopMotion();});window.addEventListener('pagehide',stopMotion);
+  explain.addEventListener('click',()=>void prepare());code.addEventListener('input',invalidate);
+  code.addEventListener('keydown',event=>{if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();void prepare();}});
+  example.addEventListener('change',()=>{code.value=courseExamples[example.value as keyof typeof courseExamples];invalidate();});
+  filter.addEventListener('click',()=>{try{const updated=addCourseFilter(code.value);if(updated===code.value){status.textContent='This program already has a filter. Choose Explain my plan.';return;}code.value=updated;invalidate();status.textContent='Filter added. Choose Explain my plan.';}catch(error){status.textContent=error instanceof Error?error.message:String(error);}});
 </script>
 <style>
-  .course-intro { margin: 1.5rem 0; max-width: 100ch; }.course-intro h2 { font-size: clamp(1.6rem,3vw,2.3rem); margin: .7rem 0; }
-  .course-note { color: var(--text-muted); font-size: .9rem; margin: .7rem 0; overflow-wrap: anywhere; }
-  .course-code-view { min-width: 0; margin-top: 0; padding: 1rem; border: 1px solid #cbd5e1; border-radius: 10px; background: white; }
-  .course-code-view-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem; margin-bottom: .65rem; }.course-code-view-heading > span { display: flex; align-items: center; gap: .4rem; font-size: .9rem; color: var(--text-muted); }.course-code-view-heading i { width: 12px; height: 12px; display: inline-block; border-radius: 3px; }.active-key { background: #f97316; }.related-key { background: #7c3aed; }
-  #course-code-lines { padding: 0; margin: 0; list-style: none; font: .9rem/1.65 var(--font-mono); }#course-code-lines :global(li) { display: flex; border-left: 3px solid transparent; padding: .15rem .5rem .15rem 0; }#course-code-lines :global(.course-line-number) { flex: 0 0 2.5rem; text-align: right; padding-right: .8rem; color: #64748b; user-select: none; }#course-code-lines :global(code) { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; color: var(--text-main); background: transparent; border: 0; border-radius: 0; padding: 0; }#course-code-lines :global(.current-line) { background: #fff7ed; border-left-color: #ea580c; }#course-code-lines :global(.related-line) { background: #f5f3ff; border-left-color: #7c3aed; }
-  #course-code-focus { color: var(--text-muted); font-size: .9rem; margin-top: .6rem; min-height: 2.8em; overflow-wrap: anywhere; }
-  .course-recipe :global(.code-linked) { outline: 2px solid #ea580c; outline-offset: 1px; }.course-stages :global(.code-linked-stage) { border-color: #ea580c; box-shadow: inset 3px 0 #ea580c; }
-  .course-playback { border-top: 1px solid var(--border-color); margin-top: .8rem; padding-top: .5rem; }.course-playback label { font-size: .9rem; }.course-playback select { padding: .5rem; }.course-playback .course-actions { margin: .65rem 0; }#course-playback-status { font-size: .85rem; color: var(--text-muted); }.course-activity { border-top: 1px solid var(--border-color); margin-top: 1rem; padding-top: .5rem; }
-
-  .course-playback .btn { min-height: 44px; border: 1.5px solid #94a3b8; border-radius: 8px; }.course-playback select { min-height: 44px; border: 1.5px solid #94a3b8; border-radius: 8px; }.course-playback .btn:hover:not(:disabled),.course-playback select:hover:not(:disabled) { border-color: #0284c7; }
-  .course-editor { display: grid; grid-template-columns: minmax(0,1.7fr) minmax(240px,1fr); gap: 1.5rem; background: var(--bg-card); padding: 1.5rem; border: 1px solid var(--border-color); border-radius: 14px; }
-  .course-setup { background: #eff6ff; border-radius: 10px; padding: 1.25rem; }.course-setup p { margin-top: .8rem; }
-  .course-editor > div,.course-setup { min-width: 0; }
-  label { display: block; margin: .8rem 0 .4rem; font-weight: 600; }
-  select,textarea { width: 100%; padding: .7rem; font: inherit; background: var(--bg-card); color: var(--text-main); border: 1px solid var(--border-color); border-radius: 7px; }
-  textarea { font: .95rem/1.7 var(--font-mono); min-height: 14rem; resize: vertical; }
-  button:disabled { opacity: .5; cursor: default; }
-  .course-actions { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin: 1rem 0; }
-  .course-lesson { margin-top: 2rem; padding: 1.5rem; border: 1px solid var(--border-color); background: #f8fafc; border-radius: 14px; }
-  .course-lesson[hidden],.course-lesson [hidden] { display: none !important; }
-  #course-resume[hidden] { display: none; }
-  .course-lesson-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; }.course-lesson-header h2 { margin-top: .4rem; font-size: clamp(1.3rem,2vw,1.9rem); }
-  #course-progress { color: var(--text-muted); }
-  .course-steps { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: 1rem; }.course-steps button { font: inherit; font-size: .9rem; padding: .5rem .75rem; background: white; color: var(--text-main); border: 1px solid var(--border-color); border-radius: 7px; cursor: pointer; }.course-steps button[aria-current="step"] { background: #e0f2fe; border-color: #0284c7; }.course-steps .explored { box-shadow: inset 0 -3px #059669; }
-  .course-teaching-grid { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.35fr); gap: 1.5rem; margin-top: 1rem; align-items: stretch; }
-  .course-sidebar { margin-top: 1.5rem; padding: 1.25rem; background: white; border: 1px solid var(--border-color); border-radius: 12px; }.course-sidebar > p { margin-bottom: 1rem; }#course-objective { font-size: 1.05rem; font-weight: 600; }
-  .course-sidebar h3 { margin: 1rem 0 .7rem; font-size: 1.05rem; }.course-choices { display: grid; gap: .6rem; }.course-choices button { white-space: normal; text-align: left; }.course-choices button[aria-pressed="true"] { background: #e0f2fe; border-color: #0284c7; }
-  .course-feedback { padding: .8rem 0; min-height: 3rem; overflow-wrap: anywhere; }#course-pill-link { display: block; margin-top: 1rem; }
-  .course-drop { border: 2px dashed #0284c7; padding: 1rem; background: #f0f9ff; margin: .7rem 0; border-radius: 8px; cursor: pointer; }
-  .course-canvas { min-width: 0; }.course-driver { padding: 1.25rem; border: 2px solid #0284c7; border-radius: 12px; background: #eff6ff; }.course-section-title { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .6rem; margin-bottom: .5rem; }.course-section-title span { color: #0369a1; }
-  .course-recipe { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; min-height: 5rem; margin-top: .75rem; }
-  .course-recipe :global(.course-operation) { padding: .65rem; font: inherit; color: var(--text-main); background: white; border: 1px solid #93c5fd; border-radius: 8px; cursor: pointer; transition: opacity .35s,transform .35s; }.course-recipe :global(.unrevealed) { opacity: .18; transform: translateY(6px); }.course-recipe :global(.dependency-active) { outline: 3px solid #7c3aed; }
-  .course-recipe :global(.course-arrow) { color: #64748b; }.course-recipe :global(.course-action-chip) { padding: .45rem; color: #64748b; background: #f1f5f9; border-radius: 7px; }.course-recipe :global(.requested) { background: #dcfce7; color: #166534; }
-  .course-planning { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .7rem; }.course-planning[hidden] { display: none; }.course-planning span { padding: .5rem; background: white; border: 1px solid #cbd5e1; border-radius: 7px; }.course-planning .planning-active { border-color: #ea580c; background: #fff7ed; }
-  .course-stage-area { min-height: 0; padding: 1rem 0; }#course-stage-hint { color: var(--text-muted); margin-bottom: .7rem; }.course-stages { display: grid; gap: .7rem; }.course-stages :global(.course-stage) { padding: 1rem; background: white; border: 1px solid #cbd5e1; border-radius: 9px; }.course-stages :global(.waiting) { border-style: dashed; }.course-stages :global(.course-exchange) { color: #6d28d9; border-left: 3px solid #7c3aed; padding: .5rem 1rem; background: #f5f3ff; }.course-stages :global(.course-task-list) { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .7rem; }
-  .course-stages :global(.course-task),.course-stages :global(.course-target-task) { font: inherit; font-size: .9rem; padding: .5rem; color: var(--text-main); background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 6px; cursor: pointer; }.course-stages :global(.running) { background: #fff7ed; border-color: #ea580c; }.course-stages :global(.complete) { background: #dcfce7; border-color: #059669; }
-  .course-ready-queue:empty { display: none; }.course-ready-queue { min-height: 3rem; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-bottom: 1rem; }.course-ready-queue :global(.course-ready-task) { background: white; border: 1px solid #cbd5e1; color: var(--text-main); padding: .6rem; font: inherit; border-radius: 7px; cursor: grab; }.course-ready-queue :global(.selected) { outline: 3px solid #0284c7; }
-  .course-executors { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1rem; }.course-executor { min-width: 0; padding: 1rem; border: 1px solid #cbd5e1; background: white; border-radius: 10px; }.course-executor h3 { margin-bottom: .4rem; }.course-slot { display: block; width: 100%; min-height: 4rem; margin-top: .7rem; border: 2px dashed #94a3b8; border-radius: 8px; font: inherit; background: #f8fafc; color: var(--text-main); }.course-slot.occupied { border: 2px solid #ea580c; background: #fff7ed; }.course-slot.predicted { border-color: #7c3aed; background: #f5f3ff; }
-  :global(.course-partition summary) { cursor: pointer; font-weight: 600; }
-  :global(.course-partition) { border: 1px solid #cbd5e1; border-radius: 8px; padding: .65rem; margin-top: .65rem; background: #f8fafc; }:global(.course-partition-status) { font-size: .8rem; color: #475569; margin: .3rem 0; }:global(.course-partition-table) { min-width: 0; overflow-wrap: anywhere; }:global(.course-partition-table table) { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: .8rem; }:global(.course-partition-table td),:global(.course-partition-table th) { padding: .35rem .2rem; border-bottom: 1px solid #cbd5e1; text-align: left; overflow-wrap: anywhere; }:global(.course-partition-table .course-filtered-row) { color: #64748b; background: #e2e8f0; }:global(.course-partition-table .course-traced-row) { outline: 2px solid #0284c7; outline-offset: -2px; }:global(.course-shuffle-block) { margin-top: .5rem; border-left: 3px solid #7c3aed; padding: .5rem; background: #f5f3ff; }.course-block-list > :global(h4) { margin-top: 1rem; }
-
-  .course-data-journey { padding: 1rem; margin-top: 1rem; border: 1px solid #cbd5e1; border-radius: 10px; background: white; }.course-route { display: flex; flex-wrap: wrap; gap: .5rem; margin: .7rem 0; }.course-route :global(.course-route-stop) { border: 1px solid #cbd5e1; border-radius: 7px; padding: .6rem; }.course-route :global(.active) { background: #fff7ed; border-color: #ea580c; }.course-route :global(.complete) { background: #ecfdf5; border-color: #059669; }
-  .course-source { margin-top: 1rem; }.course-source summary { cursor: pointer; font-weight: 600; }.course-table,#course-collected { max-width: 100%; overflow-x: auto; margin-top: .75rem; }.course-table :global(table),#course-collected :global(table) { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }.course-table :global(td),.course-table :global(th),#course-collected :global(td),#course-collected :global(th) { padding: .55rem; border-bottom: 1px solid var(--border-color); text-align: left; white-space: nowrap; }
-  .course-row-identity { padding: .6rem; margin-top: .6rem; border-radius: 6px; }.course-event-0,.course-table :global(.course-event-0) { background: #e0f2fe; }.course-event-1,.course-table :global(.course-event-1) { background: #f3e8ff; }
-  .course-finish { margin-top: 1.5rem; background: white; padding: 1.25rem; border: 1px solid #cbd5e1; border-radius: 10px; }.course-finish p { margin: .7rem 0; }
-  :global(.course-flying-task) { position: fixed; z-index: 150; pointer-events: none; padding: .6rem 1rem; color: #9a3412; background: #ffedd5; border: 2px solid #ea580c; border-radius: 8px; font: 600 1rem sans-serif; }
-  :global(.course-flying-task.course-event-0) { background: #e0f2fe; border-color: #0284c7; color: #075985; }:global(.course-flying-task.course-event-1) { background: #f3e8ff; border-color: #7c3aed; color: #6b21a8; }
-  button:focus-visible,select:focus-visible,textarea:focus-visible,[tabindex="0"]:focus-visible { outline: 3px solid #0284c7; outline-offset: 3px; }
-  @media(min-width: 1800px) { .course-teaching-grid { grid-template-columns: minmax(0,1fr) minmax(0,1.35fr); } }
-  .course-lesson[data-slide="4"] .course-recipe,.course-lesson[data-slide="5"] .course-recipe { display: none; }
-  @media(max-width: 1000px) { .course-editor,.course-teaching-grid { grid-template-columns: minmax(0,1fr); }.course-stage-area { min-height: 120px; } }
-  @media(max-width: 550px) { .course-editor,.course-lesson { padding: 1rem; }.course-sidebar { margin-top: 1.5rem; padding: 1rem; }.course-executors { grid-template-columns: minmax(0,1fr); }.course-steps button { font-size: .9rem; }.course-navigation button { flex: 1 1 40%; } }
-  @media(prefers-reduced-motion: reduce) { .course-recipe :global(.course-operation) { transition: none; } }
+  .course-intro { margin: 1.5rem 0; max-width: 100ch; }.course-intro h2 { font-size: clamp(1.6rem,3vw,2.3rem); margin: .7rem 0; }.course-note { color: var(--text-muted); font-size: .9rem; margin: .7rem 0; overflow-wrap: anywhere; }
+  .course-editor { display: grid; grid-template-columns: minmax(0,1.7fr) minmax(240px,1fr); gap: 1.5rem; background: var(--bg-card); padding: 1.5rem; border: 1px solid var(--border-color); border-radius: 14px; }.course-editor > div,.course-setup { min-width: 0; }.course-setup { background: #eff6ff; border-radius: 10px; padding: 1.25rem; }.course-setup p { margin-top: .8rem; }
+  label { display: block; margin: .8rem 0 .4rem; font-weight: 600; }select,textarea { width: 100%; padding: .7rem; font: inherit; background: var(--bg-card); color: var(--text-main); border: 1px solid var(--border-color); border-radius: 7px; }textarea { font: .95rem/1.7 var(--font-mono); min-height: 14rem; resize: vertical; }.course-actions { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin: 1rem 0; }button:disabled { opacity: .5; cursor: default; }button:focus-visible,select:focus-visible,textarea:focus-visible { outline: 2px solid #0284c7; outline-offset: 2px; }
+  @media(max-width:1000px) { .course-editor { grid-template-columns: minmax(0,1fr); } }@media(max-width:550px) { .course-editor { padding: 1rem; } }
 </style>
