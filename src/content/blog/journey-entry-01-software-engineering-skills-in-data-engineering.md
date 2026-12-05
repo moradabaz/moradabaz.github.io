@@ -7,51 +7,42 @@ category: "My Journey as a Data Engineer"
 tags: ["Data Engineering", "Software Engineering", "Career", "PySpark"]
 ---
 
-After graduating from college, I spent years developing backend systems where the goal was always SOLID, DRY, clean architecture. Shared libraries, dependency injection, structured logging, unit tests before every deploy. It was second nature.
+In 2023, after several years as a software engineer, I decided to move into data engineering. During my degree, I had been interested in data science and imagined pursuing a career in that field. Over time, I realised that what I particularly enjoyed was cleaning and transforming data: reshaping tables, combining columns, comparing sources, and preparing information so it could be used.
 
-Then I transitioned to Data Engineering. And somewhere between my first Glue job and my tenth, I stopped being a software engineer.
+A small project involving sensor data from holiday apartments helped me recognise that interest more clearly. I enjoyed building the service that collected, transformed, and delivered the data, which led me to explore data engineering as a career.
+
+I applied for a junior data engineering role, prepared to accept a lower salary to change specialities. My programming experience was relevant to the position, and I expected to build on it while learning AWS and the tools of data engineering. What I hadn't expected was to gradually stop applying practices I already knew.
 
 ## How it happened without me noticing
 
-It was gradual. The first script was a quick prototype. The second one? I copied the first and changed a few lines. By the time I had 70+ PySpark scripts in production, this is what my codebase actually looked like:
+In backend development, shared libraries, dependency injection, testing, and clear responsibilities were familiar parts of my work. When I started building data pipelines, however, I began producing Python scripts as quick prototypes, copying and adapting code as new requirements appeared.
 
-- The same Iceberg catalog configuration copy-pasted across 10+ files
-- The same business constants, with subtle variations, duplicated in 4 different scripts
-- `print()` statements instead of structured logging
-- Zero data validation before writing to production tables
+Over time, I found myself with more than seventy files in production. Iceberg configuration appeared across multiple scripts, business constants were duplicated, and I was relying on `print()` statements instead of structured logging. Data validation before writing to production tables was also missing.
 
-If a junior developer had submitted this as a pull request at my previous backend job, I would have rejected it immediately.
+The problem became particularly noticeable when I needed to revisit some logic: finding the right file was difficult, and similar code appeared in several places.
 
-But it was "just a script." That's what I kept telling myself. And I think that's the trap.
+## The mindset shift I hadn't noticed
 
-## The mindset shift nobody warns you about
+I had started treating each job as an individual script, paying less attention to how the growing codebase fitted together. The pipelines ran, while the effort required to understand and maintain them kept increasing.
 
-When you write a REST API, you think in systems. When you write a Spark job, you think in scripts. The language changes, the tools change, and somehow your engineering standards quietly walk out the door with them.
+Looking through the repository made that gap clear. Much of what I needed to address was familiar from software development, especially duplication and the lack of modularity.
 
-I once asked Claude to review my entire codebase. The feedback was clear: the pipelines worked, but they weren't engineered.
+## Bringing the engineering practices back
 
-- No shared utility module
-- No audit columns for traceability
-- No assertions on data quality
-- No structured logging with row counts and run IDs
+I started refactoring the codebase, bringing familiar software engineering practices into my Spark jobs. The changes included:
 
-## The tools were never the problem
+- **Modularising the jobs:** moving reusable logic into functions and separate Python modules, giving each part a clearer responsibility.
+- **Reducing duplication:** centralising shared configuration, such as the Iceberg catalogue settings, and business constants that had been copied across scripts.
+- **Adding audit columns:** including `_ingested_at` and `_job_run_id` to help trace when data was ingested and which job run produced it.
+- **Introducing data validation:** checking row counts and adding data quality assertions before writing to production tables.
+- **Using structured logging:** replacing `print()` statements with logging that included run IDs and row counts, making it easier to investigate what happened during execution.
 
-The irony is that every single one of these problems has a solution I already knew, from years before I ever wrote a line of Spark:
+These changes addressed the problems I was encountering when navigating and maintaining the repository, while prompting me to study how software engineering practices fitted the needs of data pipelines.
 
-- A shared Python module for utils is just a library.
-- Adding `_ingested_at` and `_job_run_id` to every table is just traceability.
-- Validating row counts before a write is just a test.
-- Replacing `print()` with the `logging` module is just... basic.
+Alongside this work, I read Ralph Kimball's work on dimensional modelling and Martin Kleppmann's *Designing Data-Intensive Applications*, exploring both the organisation of analytical data and the design trade-offs behind data systems. [Kimball Group](https://www.kimballgroup.com/data-warehouse-business-intelligence-resources/kimball-techniques/dimensional-modeling-techniques/), [Designing Data-Intensive Applications](https://martin.kleppmann.com/2017/03/27/designing-data-intensive-applications.html)
 
-I already had the tools. I just forgot to unpack them.
+## What I learned from the transition
 
-## Why this matters beyond me
+If you are moving from software development into data engineering, your previous experience gives you practices worth carrying into the new role. In my case, learning new tools absorbed my attention while familiar engineering habits gradually slipped out of my work.
 
-I don't think this is just a me problem. I've seen it in other engineers making the same transition. We learn Spark, we learn Iceberg, we learn Terraform — but we leave behind the engineering principles that made us good at building software in the first place.
-
-We trade clean architecture for "it runs." We trade tests for "I'll check the output manually." We trade observability for `print()`.
-
-Data pipelines are software. They deserve the same discipline as any backend system: modularity, tests, validation, traceability, and logging that tells you what happened at 3 a.m. without needing to SSH into anything. Skipping that discipline doesn't make the pipeline simpler, it just moves the cost from write-time to debug-time, and someone always pays it later.
-
-The transition from Software to Data Engineering isn't about learning new tools. It's about recognizing the moment you stopped applying what you already know, and bringing it back.
+The growing collection of scripts helped me recognise that gap. Moving into data engineering meant learning new things, noticing when I had stopped applying what I already knew, and bringing it back.
